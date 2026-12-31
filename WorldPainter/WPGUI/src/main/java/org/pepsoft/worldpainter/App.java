@@ -4397,6 +4397,9 @@ public final class App extends JFrame implements BrushControl,
             }
         });
         menu.add(studio);
+        JMenuItem blocks = new JMenuItem("Block Studio...");
+        blocks.addActionListener(event -> new org.pepsoft.worldpainter.studio.BlockStudio(dimension).setVisible(true));
+        menu.add(blocks);
         menu.putClientProperty(KEY_HELP_KEY, "Menu/Tools");
         return menu;
     }

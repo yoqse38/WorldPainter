@@ -1,6 +1,6 @@
 # WorldPainter
 
-This fork includes [Surface Studio and its local MCP server](studio/README.md). See the guide for setup, brush examples, tests and feature coverage.
+This fork includes [Block Studio, Surface Studio and the local MCP server](studio/README.md). See the guide for setup, brush examples, tests and feature coverage.
 
 WorldPainter is an interactive map generator for Minecraft. It allows you to "paint" landscapes using similar tools as a regular paint program. Sculpt and mould the terrain, paint materials, trees, snow and ice, etc. onto it, and much more.
 

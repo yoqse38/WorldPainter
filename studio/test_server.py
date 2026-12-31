@@ -21,7 +21,7 @@ def session(source, output, requests):
     assert result.returncode == 0, result.stderr
     replies = list(map(json.loads, result.stdout.splitlines()))
     assert [r["id"] for r in replies] == list(range(1, len(messages)))
-    assert len(replies[1]["result"]["tools"]) == 9
+    assert len(replies[1]["result"]["tools"]) == 18
     for request, reply in zip(requests, replies[2:]):
         value = reply["result"]
         text = value["content"][0]["text"]
@@ -67,3 +67,40 @@ with tempfile.TemporaryDirectory() as folder:
     assert all(v["changed"] > 0 for v in results[-8:])
     assert results[-1]["changed"] == 5
     print("Passed MCP handshake, preview, apply, undo/redo, bounds, clone, save/reload and brush smoke tests.")
+
+    origin = dict(x=-1, y=3, z=0)
+    box = dict(**origin, x2=1, y2=5, z2=2)
+    shell = dict(**box, action="SHELL", block="oak_stairs[facing=north]")
+    dest = dict(x=10, y=10, z=10)
+    actions = "DOME TUBE ROCK WELD MELT SHATTER BLEND FLUID SURFACE HOLLOW BOX SHELL WALLS ELLIPSOID CYLINDER CONE LINE FLOOD ERASE CLONE MOVE STACK ROTATE MIRROR EXTRUDE SMOOTH NOISE GRADIENT TERRAIN".split()
+    sequence = [("voxel_preview", shell), ("voxel_sample", origin), ("voxel_apply", shell),
+                ("voxel_sample", dict(x=0,y=4,z=1)), ("voxel_scan",box),
+                ("blueprint_save", dict(**box,name="hut")), ("blueprint_list",{}),
+                ("blueprint_save",dict(**box,name="../escape")),
+                ("blueprint_save",dict(**box,name="hut")),
+                ("voxel_apply",dict(**box,action="ROTATE")), ("voxel_sample",origin),
+                ("voxel_undo",{}), ("voxel_sample",origin), ("voxel_redo",{}),
+                ("voxel_apply",dict(**box,action="MOVE",dx=4096)), ("voxel_sample",origin)]
+    sequence += [("voxel_preview",dict(**box,action=op,dx=2)) for op in actions]
+    r = list(session("--new",file,sequence))
+    assert r[0] == r[2] and r[0]["changed"] == 26 and r[1]["total"] == 0, r
+    assert r[3]["state"] == "minecraft:air" and r[4]["counts"]["minecraft:air"] == 1
+    assert r[5]["palette"] == 2 and r[6] == ["hut"], r
+    assert "IllegalArgument" in r[7] and "FileAlreadyExists" in r[8]
+    assert "east" in r[10]["state"] and "north" in r[12]["state"]
+    assert "outside" in r[14] and r[15] == r[10]
+    assert all("changed" in v for v in r[16:]), r[16:]
+    paste = dict(**dest,action="PASTE",name="hut")
+    r = list(session("--new",file,[("voxel_apply",paste),("voxel_sample",dest)]))
+    assert r[0]["changed"] == 26 and "north" in r[1]["state"], r
+    print("Passed voxel, blueprint, cross-session, bounds, orientation and history tests.")
+    steps = [dict(**box,action="BOX"),dict(**box,action="HOLLOW")]
+    results = list(session("--new",file,[
+        ("voxel_batch",dict(steps=steps,preview=True)),("voxel_sample",origin),
+        ("voxel_batch",dict(steps=steps)),("voxel_undo",{}),("voxel_sample",origin),
+        ("voxel_batch",dict(steps=steps+[dict(**box,action="MOVE",dx=4096)])),
+        ("voxel_sample",origin)]))
+    assert results[0] == results[2] and results[0]["changed"] == 26
+    assert results[1] == results[4] == results[6] and results[1]["total"] == 0
+    assert "outside" in results[5]
+    print("Passed atomic batch, preview and rollback tests.")

@@ -10,6 +10,9 @@ public class PreviewTest {
         if (!app.getProtectionDomain().getCodeSource().getLocation().toString().contains("surface-studio.jar")) {
             throw new AssertionError("Original GUI precedes the overlay on the classpath");
         }
+        for (PrivateContext provider : Main.privateContexts()) {
+            throw new AssertionError("Unexpected private updater " + provider);
+        }
         var before = new HashMap<Point, Brush.Cell>();
         var after = new HashMap<Point, Brush.Cell>();
         for (int x = -1; x <= 1; x++) {

@@ -18,6 +18,7 @@ public final class StudioServer {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final World2 world;
     private final Dimension dimension;
+    private final Voxels voxels;
     private final Path output;
     private Brush.Patch undo, redo;
     private final Map<String, Map<String, Object>> tools = new LinkedHashMap<>();
@@ -26,6 +27,38 @@ public final class StudioServer {
         this.world = world;
         this.output = output;
         dimension = Objects.requireNonNull(world.getDimension(NORMAL_DETAIL), "No surface dimension");
+        voxels = new Voxels(output.resolveSibling("blueprints"), dimension);
+        var xyz = new LinkedHashMap<String,Object>();
+        for (String key : List.of("x","y","z")) xyz.put(key,integer(-4096,4096));
+        register("voxel_sample","Read one block in the separate 3D workspace. Y is up.",xyz,"x","y","z");
+        var box = new LinkedHashMap<>(xyz);
+        for (String key : List.of("x2","y2","z2")) box.put(key,integer(-4096,4096));
+        register("voxel_scan","Count states and sample up to 128 non-air positions in an inclusive box.",box,"x","y","z");
+        var save = new LinkedHashMap<>(box);
+        save.put("name",Map.of("type","string","maxLength",64));
+        register("blueprint_save","Save an inclusive XYZ box to a new named Sponge .schem file. Use a simple name without extension.",save,
+                "name","x","y","z","x2","y2","z2");
+        register("blueprint_list","List trusted local blueprint names for PASTE.",Map.of());
+        register("voxel_undo","Undo a 3D edit.",Map.of());
+        register("voxel_redo","Redo a 3D edit.",Map.of());
+        var args = new LinkedHashMap<>(save);
+        args.put("action",choice(Voxels.Action.values()));
+        for (String key : List.of("block","second","mask")) args.put(key,Map.of("type","string","maxLength",256));
+        for (String key : List.of("dx","dy","dz")) args.put(key,integer(-4096,4096));
+        args.put("copies",integer(1,32));
+        args.put("density",integer(0,100));
+        args.put("seed",integer(-4096,4096));
+        args.put("skipAir",Map.of("type","boolean"));
+        args.put("symmetry",choice(new String[]{"NONE","X","Z"}));
+        String help = " Separate voxel workspace, Y up. XYZ through optional x2,y2,z2 inclusive. BOX sets block (default stone). "
+                + "Optional mask matches destination state. PASTE uses name at XYZ. CLONE/MOVE/STACK/EXTRUDE use dx,dy,dz per copy. "
+                + "ROTATE clockwise about box minimum, MIRROR flips X. skipAir defaults true. TERRAIN samples surface, second is top. "
+                + "Use blueprint_save to persist. save_copy only saves terrain.";
+        register("voxel_preview","Preview a 3D operation."+help,args,"action","x","y","z");
+        register("voxel_apply","Apply a 3D operation."+help,args,"action","x","y","z");
+        register("voxel_batch","Apply up to 16 voxel operations atomically as one undoable edit. Set preview true for a dry run.",
+                Map.of("steps",Map.of("type","array","minItems",1,"maxItems",16,"items",tools.get("voxel_apply").get("inputSchema")),
+                        "preview",Map.of("type","boolean")),"steps");
         var xy = Map.<String, Object>of("x", integer(-30000000, 30000000), "y", integer(-30000000, 30000000));
         var edit = new LinkedHashMap<>(xy);
         edit.put("radius", integer(1, 128));
@@ -81,6 +114,9 @@ public final class StudioServer {
                 }
                 value.fields().forEachRemaining(e -> validate(e.getValue(), schema.path("properties").path(e.getKey())));
             }
+            case "boolean" -> {
+                if (!value.isBoolean()) throw new IllegalArgumentException("Expected boolean");
+            }
             case "integer" -> {
                 if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < schema.path("minimum").asInt()
                         || value.intValue() > schema.path("maximum").asInt()) throw new IllegalArgumentException("Integer outside bounds");
@@ -101,6 +137,8 @@ public final class StudioServer {
 
     private Object call(String name, JsonNode a) throws IOException {
         validate(a, JSON.valueToTree(tools.get(name).get("inputSchema")));
+        if (name.equals("voxel_batch")) return voxels.batch(a.get("steps"),a.path("preview").asBoolean());
+        if (name.startsWith("voxel_") || name.startsWith("blueprint_")) return voxels.run(name,a);
         int x = a.path("x").asInt(), y = a.path("y").asInt();
         int dx = a.path("dx").asInt(), dy = a.path("dy").asInt();
         switch (name) {
@@ -207,7 +245,7 @@ public final class StudioServer {
         System.setOut(System.err);
         if (args.length != 2) throw new IllegalArgumentException("Usage: StudioServer <trusted.world|--new> <new-output.world>");
         Path output = Path.of(args[1]).toAbsolutePath();
-        if (Files.exists(output) || !args[1].endsWith(".world")) throw new IllegalArgumentException("Choose a fresh .world output");
+        if (!args[1].endsWith(".world")) throw new IllegalArgumentException("Choose a fresh .world output");
         Class.forName("org.pepsoft.worldpainter.DefaultPlugin");
         Configuration config = new Configuration();
         Configuration.setInstance(config);
