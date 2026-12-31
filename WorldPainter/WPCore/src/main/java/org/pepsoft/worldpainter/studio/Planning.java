@@ -66,6 +66,43 @@ final class Planning {
         return Map.of("buildings",count,"lots",n*n,"side",side,"layer",layer.getName());
     }
 
+    static Object farm(Dimension d,Path root,JsonNode a) throws Exception {
+        int x=a.get("x").asInt(),z=a.get("z").asInt(),w=a.path("width").asInt(19),depth=a.path("length").asInt(15);
+        int x0=x-w/2,z0=z-depth/2;
+        for(int i=-3;i<w+3;i++) for(int k=-3;k<depth+3;k++) {
+            if(!d.isTilePresent((x0+i)>>7,(z0+k)>>7)) throw new IllegalArgumentException("Farm crosses a missing tile");
+        }
+        int ground=d.getIntHeightAt(x,z);
+        if(ground<=d.getWaterLevelAt(x,z) || ground+2>=d.getMaxHeight()) throw new IllegalArgumentException("Choose dry ground");
+        Path scratch=Files.createTempDirectory(root,"field-"),path=scratch.resolve("field.schem");
+        Schem obj;
+        try {
+            var voxels=new Voxels(scratch,null);
+            var args=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("name","field")
+                    .put("action","FARM").put("x2",w-1).put("y2",1).put("z2",depth-1).put("seed",x^z);
+            voxels.run("voxel_apply",args);
+            voxels.run("blueprint_save",args);
+            obj=Schem.load(path.toFile());
+        } finally {
+            Files.deleteIfExists(path);
+            Files.deleteIfExists(scratch);
+        }
+        obj.setAttribute(WPObject.ATTRIBUTE_RANDOM_ROTATION,false);
+        obj.setAttribute(WPObject.ATTRIBUTE_COLLISION_MODE,WPObject.COLLISION_MODE_NONE);
+        obj.setAttribute(WPObject.ATTRIBUTE_OFFSET,new Point3i(-w/2,-depth/2,0));
+        var layer=Atlas.layer("Wheat "+x+" "+z,List.of(obj));
+        for(int i=-3;i<w+3;i++) for(int k=-3;k<depth+3;k++) {
+            int u=x0+i,v=z0+k;
+            double mix=Atlas.smooth(max(max(-i,i-w+1),max(-k,k-depth+1))/3.);
+            d.setTerrainAt(u,v,Terrain.GRASS);
+            d.setHeightAt(u,v,(float)((1-mix)*ground+mix*d.getHeightAt(u,v)));
+            clear(d,u,v);
+        }
+        Atlas.addLayer(d,layer);
+        d.setLayerValueAt(layer,x,z,15);
+        return Map.of("layer",layer.getName(),"farmlandY",ground+1,"cropY",ground+2);
+    }
+
     private static void clear(Dimension d,int x,int z) {
         d.setLayerValueAt(PineForest.INSTANCE,x,z,0);
         d.setLayerValueAt(DeciduousForest.INSTANCE,x,z,0);

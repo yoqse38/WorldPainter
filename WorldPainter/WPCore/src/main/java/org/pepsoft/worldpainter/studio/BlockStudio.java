@@ -168,6 +168,10 @@ public final class BlockStudio extends JFrame {
             faces.add(new Face(poly,p,n));
         }
 
+        private Point along(Point from,Point to,double t) {
+            return new Point((int)Math.round(from.x+(to.x-from.x)*t),(int)Math.round(from.y+(to.y-from.y)*t));
+        }
+
         private void drawSelection(Graphics g) {
             Point[] corners=new Point[8];
             for(int n=0;n<8;n++) {
@@ -211,6 +215,22 @@ public final class BlockStudio extends JFrame {
                 Color color=Color.getHSBColor((s.hashCode()&255)/256f,.38f,.93f);
                 Point a=project(i,j+1,k),b=project(i+1,j+1,k),c=project(i+1,j+1,k+1),d=project(i,j+1,k+1);
                 Point bottom=project(i+1,j,k+1);
+                if(Voxels.crop(s)) {
+                    for(double f:new double[]{.25,.75}) {
+                        for(Point[] edge:new Point[][]{{a,b,d,c},{a,d,b,c}}) {
+                            Point l=along(edge[0],edge[1],f),r=along(edge[2],edge[3],f);
+                            Point[] plane={l,r,new Point(r.x,r.y+scale),new Point(l.x,l.y+scale)};
+                            if(!textures.draw(g,s,false,0,plane)) {
+                                g.setColor(new Color(0xd7ae51));
+                                g.drawLine(l.x,l.y,l.x,l.y+scale);
+                            }
+                            Polygon target=new Polygon();
+                            for(Point vertex:plane) target.addPoint(vertex.x,vertex.y);
+                            faces.add(new Face(target,p,top));
+                        }
+                    }
+                    continue;
+                }
                 if(!model.blocks.containsKey(east)) face(g,p,east,color.darker().darker(),b,c,bottom,project(i+1,j,k));
                 if(!model.blocks.containsKey(south)) face(g,p,south,color.darker(),d,c,bottom,project(i,j,k+1));
                 if(!model.blocks.containsKey(top) || cut.isSelected() && j==layer) face(g,p,top,color,a,b,c,d);

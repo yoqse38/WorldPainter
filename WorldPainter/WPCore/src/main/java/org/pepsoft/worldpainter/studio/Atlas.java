@@ -31,7 +31,7 @@ final class Atlas {
     final Consumer<String> progress;
     final List<String> used=new ArrayList<>();
     final List<String> skipped=new ArrayList<>();
-    private Bo2Layer trees,houses,ruins;
+    private Bo2Layer trees,houses,ruins,redwoods,details;
     final AtomicInteger reused=new AtomicInteger();
     private final Path cache;
 
@@ -53,17 +53,23 @@ final class Atlas {
         cache=a.path("diskCache").asBoolean(true)?root.resolve("terrain-cache").resolve(
                 "v1-"+style+"-"+size+"-"+seed+"-"+sea+"-"+peaks+"-"+erosion+"-"+rivers+"-"+roads):null;
         if(a.path("assets").asBoolean(false)) {
-            if(forest) trees=pack("Moss grove","Mossy Trees/",12);
+            if(forest) {
+                trees=pack("Moss grove","Mossy Trees/",12);
+                redwoods=pack("Highland redwoods","redwood forest/",8);
+            }
             if(buildings) {
                 houses=pack("Hamlets","Medieval No Interior/",10);
                 ruins=pack("Old stones","Ruins/",6);
+                details=pack("Wayside","wsp_medieval",15);
             }
         }
     }
 
     private Bo2Layer pack(String title,String match,int limit) {
         List<WPObject> objects=new ArrayList<>();
-        Path zip=root.resolve("assets/Worldpainter Aesthetic Build Pack.zip");
+        String pack=match.startsWith("wsp_")?"World Edit Essential Pack.zip":
+                match.startsWith("redwood")?"Ultimate WP starter pack.zip":"Worldpainter Aesthetic Build Pack.zip";
+        Path zip=root.resolve("assets").resolve(pack);
         try(var archive=new ZipFile(zip.toFile())) {
             for(var e:Collections.list(archive.entries())) {
                 if(!e.getName().contains(match) || !e.getName().endsWith(".schem") || e.getSize()>1000000) continue;
@@ -72,6 +78,10 @@ final class Atlas {
                     var d=obj.getDimensions();
                     if(d.x>32 || d.y>32 || d.z>60 || obj.getEntities()!=null && !obj.getEntities().isEmpty()
                             || obj.getTileEntities()!=null && !obj.getTileEntities().isEmpty()) continue;
+                    if(title.equals("Hamlets") || title.equals("Old stones")) {
+                        obj.setAttribute(WPObject.ATTRIBUTE_COLLISION_MODE,WPObject.COLLISION_MODE_NONE);
+                        obj.setAttribute(WPObject.ATTRIBUTE_EXTEND_FOUNDATION,true);
+                    }
                     objects.add(obj);
                     used.add(e.getName());
                     if(objects.size()==limit) break;
@@ -135,7 +145,7 @@ final class Atlas {
         } finally { pool.shutdown(); }
         for(Tile t:additions) d.addTile(t);
         border(world,size);
-        for(var layer:new Bo2Layer[]{trees,houses,ruins}) if(layer!=null) addLayer(d,layer);
+        for(var layer:new Bo2Layer[]{trees,houses,ruins,redwoods,details}) if(layer!=null) addLayer(d,layer);
         if(buildings && old==null) settlements(d,old);
         world.setSpawnPoint(old==null?new Point(0,0):previous.getSpawnPoint());
         return world;
@@ -257,7 +267,8 @@ final class Atlas {
             if(biomes) t.setLayerValue(Biome.INSTANCE,i,j,h<sea?0:snow?12:desert?2:h>sea+46?3:moisture>.28?4:1);
             if(caves && h>sea+10) t.setLayerValue(Caves.INSTANCE,i,j,4);
             if(forest && ground==Terrain.GRASS && moisture>-.08 && hypot(x,z)>16 && abs(z-road(x))>7) {
-                if(trees!=null && hash(x,z)>.993) t.setLayerValue(trees,i,j,15);
+                if(redwoods!=null && z<0 && hash(x,z)<-.996) t.setLayerValue(redwoods,i,j,15);
+                else if(trees!=null && hash(x,z)>.993) t.setLayerValue(trees,i,j,15);
                 else if(moisture>.22) t.setLayerValue(z<0?PineForest.INSTANCE:DeciduousForest.INSTANCE,i,j,3);
             }
         }
@@ -280,10 +291,12 @@ final class Atlas {
                     d.setHeightAt(x,y,(float)(grade*(1-k)+k*d.getHeightAt(x,y)));
                     if(k==0) d.setTerrainAt(x,y,Terrain.GRASS);
                     if(trees!=null) d.setLayerValueAt(trees,x,y,0);
+                    if(redwoods!=null) d.setLayerValueAt(redwoods,x,y,0);
                     d.setLayerValueAt(PineForest.INSTANCE,x,y,0);
                     d.setLayerValueAt(DeciduousForest.INSTANCE,x,y,0);
                 }
                 d.setLayerValueAt(layer,cx,z,15);
+                if(details!=null) d.setLayerValueAt(details,cx+13,cz+sign*7,15);
             }
         }
     }
@@ -297,15 +310,16 @@ final class Atlas {
         return p;
     }
 
-    static Object export(World2 world,Path root,String name) throws Exception {
+    static Object export(World2 world,Path root,String name,JsonNode options,Voxels overlay) throws Exception {
         Path dest=output(root,name,"");
         for(int i=0;i<Terrain.CUSTOM_TERRAIN_COUNT;i++) Terrain.setCustomMaterial(i,world.getMixedMaterial(i));
         Path staging=Files.createTempDirectory(root,"export-");
         new JavaWorldExporter(world,null).export(staging.toFile(),name,null,null);
         Path folder=staging.resolve(name);
         if(!Files.isRegularFile(folder.resolve("level.dat"))) throw new IOException("Missing level.dat");
+        var stats=VolumePass.finish(folder,world,options,overlay);
         Files.move(folder,dest);
         Files.delete(staging);
-        return Map.of("folder",dest.toString(),"border",world.getBorderSettings().getSize(),"platform",world.getPlatform().displayName);
+        return Map.of("volume",stats,"folder",dest.toString(),"border",world.getBorderSettings().getSize(),"platform",world.getPlatform().displayName);
     }
 }

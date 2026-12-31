@@ -1,6 +1,6 @@
 # Generating and exporting worlds with MCP
 
-The stdio server built by [build.ps1](build.ps1) has 35 tools. Use the generated `.local/mcp.json` in a compatible MCP client. Reload any earlier client configuration so it uses the rebuilt JAR. A running Java process must be restarted to load changes.
+The stdio server built by [build.ps1](build.ps1) has 40 tools. Use the generated `.local/mcp.json` in a compatible MCP client. Reload any earlier client configuration so it uses the rebuilt JAR. A running Java process must be restarted to load changes.
 
 ## From a blank map to Minecraft Java Edition
 
@@ -34,7 +34,7 @@ The save folder contains level.dat and Anvil region files. Generated worlds targ
 
 Choose ISLAND, CONTINENT or FLAT. The parameters sea, mountains and erosion adjust sea level, ridge amplitude and thermal erosion iterations. The booleans rivers, biomes, forest, caves, roads and settlements control passes. FLAT fixes the ground height. Disable other passes when a bare plane is needed. The island river follows a carved meander. Caves and native object layers are realized during Minecraft export. Hydraulic erosion is a separate local droplet simulation. generate_road routes around steep or wet ground using A* and raises crossings. Existing road grades and house foundations can change the terrain.
 
-The optional assets switch reads **trusted local** Sponge files from `assets/Worldpainter Aesthetic Build Pack.zip` beside the configured output. It selects mossy trees, medieval buildings and ruins, excluding schematics with entities or block entities. Check the returned assets and warnings. No third-party content is bundled. The settlements pass uses this pack. generate_city instead synthesizes houses and streets without external assets. Its blocks parameter counts lots per side. It skips submerged lots.
+The optional assets switch reads **trusted local** Sponge files from `assets/Worldpainter Aesthetic Build Pack.zip` beside the configured output. It also reads redwoods and roadside details from the [optional local packs](BLOCKS.md). It selects mossy trees, medieval buildings and ruins, excluding schematics with entities or block entities. Check the returned assets and warnings. No third-party content is bundled. The settlements pass uses this pack. generate_city instead synthesizes houses and streets without external assets. Its blocks parameter counts lots per side. It skips submerged lots.
 
 Use blueprint_save from the voxel workspace, then scatter_blueprints with a name and centre x,y. Configure count, span, seed, spacing, level and tolerance. Anchors describe placement attempts. WorldPainter may skip objects due to collisions. Use custom_layers to inspect current indexes and set_layer to change visible and export independently. The changes affect native custom layers. Levelling and other terrain edits remain in place.
 
@@ -42,7 +42,7 @@ Block Studio can use a local block PNG directory via `./studio/build.ps1 -BlockT
 
 ## Iteration and recovery
 
-* render_map modes RELIEF, OVERHEAD, HEIGHT, SLOPE, BIOME and OBJECTS return inline PNGs and write files. ORBIT creates an offline HTML height mesh for a WebGL browser. Use x,y,span to inspect a region. The default span is capped at 4096. These previews show terrain and estimated canopy. OBJECTS marks layer anchors. They do not simulate every exported block.
+* render_map modes RELIEF, OVERHEAD, HEIGHT, SLOPE, BIOME and OBJECTS return inline PNGs and write files. ORBIT creates an offline HTML height mesh for a WebGL browser. Use x,y,span to inspect a region. The default span is capped at 4096. These previews show terrain and estimated canopy. OBJECTS marks layer anchors. Use [block_atlas or render_blocks](BLOCKS.md) for saved block geometry.
 * audit_world counts connected gravel components and flags object anchors with nearby drops. These are heuristics for review. Gravel can occur without a road, and an anchor can have a valid overhang. Inspect the reported coordinates before editing.
 * recipes lists named in-memory parameters. regenerate copies a source recipe under a new name with overrides. Example `{"source":"Coast","name":"Bare","forest":false,"roads":false}`. This rebuilds terrain. Later manual changes are not replayed.
 * The first create_world replaces the initial surface. Save any existing work first or specify autoCheckpoint true. Further generations and expansions default to an automatic .world checkpoint. checkpoints lists session snapshots and restore_checkpoint takes a name. To resume after restarting, give the trusted .world path in place of --new. The voxel workspace uses separate .schem files. Large edits clear surface undo history, so checkpoint before them.

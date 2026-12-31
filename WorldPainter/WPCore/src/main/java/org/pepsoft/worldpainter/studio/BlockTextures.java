@@ -40,6 +40,13 @@ final class BlockTextures {
         int end=id.indexOf('[');
         if(end>=0) id=id.substring(0,end);
         if(!id.matches("[a-z0-9_]+")) return false;
+        boolean water=id.equals("water");
+        if(water) id=top?"water_still":"water_flow";
+        if(id.equals("farmland")) id=top?(state.contains("moisture=7")?"farmland_moist":"farmland"):"dirt";
+        if(id.equals("wheat")) {
+            int start=state.indexOf("age=");
+            id="wheat_stage"+(start>=0 && start+4<state.length()?state.charAt(start+4):'0');
+        }
         BufferedImage img=texture(id+(top?"_top":"_side"));
         if(img==null) img=texture(id);
         if(img==null) return false;
@@ -51,6 +58,10 @@ final class BlockTextures {
                     (bottom.x-origin.x)/s,(bottom.y-origin.y)/s,origin.x,origin.y));
             ctx.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
             ctx.drawImage(img,0,0,null);
+            if(water) {
+                ctx.setColor(new Color(40,135,220,158));
+                ctx.fillRect(0,0,(int)s,(int)s);
+            }
             if(shade>0) {
                 ctx.setColor(new Color(0,0,0,shade));
                 ctx.fillRect(0,0,(int)s,(int)s);

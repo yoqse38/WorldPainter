@@ -49,7 +49,6 @@ public final class StudioServer {
         register("expand_world","Expand a studio-generated terrain preserving existing tiles. Use original seed and style. Back up first.",recipe,"size");
         register("checkpoints","List available named snapshots in this session.",Map.of());
         register("checkpoint","Write a new named .world snapshot beside configured output.",Map.of("name",label),"name");
-        register("export_minecraft","Export Minecraft Java save in a new folder beside configured output.",Map.of("name",label,"background",Map.of("type","boolean")),"name");
         register("job_status","Poll a background job. Wait until busy is false.",Map.of());
         register("render_map","ORBIT writes an interactive offline HTML terrain mesh. PNG mode RELIEF projects 3D terrain and approximate canopy, not exported blocks. Other modes are overhead. Use span to zoom.",
                 Map.of("name",label,"mode",choice(new String[]{"ORBIT","RELIEF","OVERHEAD","HEIGHT","SLOPE","BIOME","OBJECTS"}),
@@ -61,6 +60,12 @@ public final class StudioServer {
         register("recipes","List generation recipes stored in this session.",Map.of());
         register("restore_checkpoint","Reload a checkpoint created in this session. Replaces working terrain.",Map.of("name",label),"name");
         var coord=integer(-8192,8192);
+        register("generate_farm","Add a level irrigated wheat field as a native layer at horizontal X,Z on dry terrain.",
+                Map.of("x",coord,"z",coord,"width",integer(7,48),"length",integer(5,48)),"x","z");
+        register("block_atlas","Pack actual Java chunks into an offline navigable WebGL viewer, all 384 levels. size is rounded to whole chunks. Optional background job.",
+                Map.of("name",label,"save",label,"x",coord,"z",coord,"size",integer(32,1024),"background",Map.of("type","boolean")),"save","name");
+        register("render_blocks","Read real blocks from a trusted exported Java 1.19 save beside the output. X/Z centre, optional inclusive bottom/top. Returns PNG and local WebGL viewer.",
+                blockOptions(label,coord),"save","name","x","z");
         register("scatter_blueprints","Add a native WorldPainter object layer from a trusted local .schem. Sample dry sites in span centred on x,y. level flattens foundations. Save first.",
                 Map.of("name",label,"x",coord,"y",coord,"span",integer(1,16384),"spacing",integer(1,512),
                         "count",integer(1,10000),"seed",coord,"level",Map.of("type","boolean"),"tolerance",integer(0,64)),"name","x","y");
@@ -80,6 +85,21 @@ public final class StudioServer {
         register("voxel_sample","Read one block in the separate 3D workspace. Y is up.",xyz,"x","y","z");
         var box = new LinkedHashMap<>(xyz);
         for (String key : List.of("x2","y2","z2")) box.put(key,integer(-4096,4096));
+        var bool=Map.of("type","boolean");
+        var mob=Map.of("type","object","additionalProperties",false,"required",List.of("id","x","y","z"),
+                "properties",Map.of("id",choice(new String[]{"cow","sheep","pig","chicken","villager","fox","rabbit","horse","armor_stand"}),
+                        "x",integer(-8192,8192),"z",integer(-8192,8192),"y",integer(-64,319),
+                        "customName",Map.of("type","string","maxLength",48),"noAI",bool,"silent",bool,"yaw",integer(-180,180)));
+        register("export_minecraft","Export a new Java save. volumetric adds 3D caves. includeVoxels writes solid blocks at absolute XYZ. Optional replaceBox also clears absent blocks inside it. entities uses Minecraft XYZ.",
+                Map.of("name",label,"background",bool,"volumetric",bool,"includeVoxels",bool,
+                        "replaceBox",Map.of("type","object","properties",box,"required",List.of("x","y","z","x2","y2","z2"),"additionalProperties",false),
+                        "entities",Map.of("type","array","maxItems",256,"items",mob)),"name");
+        var savedBox=new LinkedHashMap<>(box);
+        savedBox.put("save",label);
+        register("import_blocks","Import a trusted saved box including air at absolute XYZ into the voxel workspace. Undoable. Include the soil below wheat.",savedBox,"save","x","y","z","x2","y2","z2");
+        var sampleBox=new LinkedHashMap<>(savedBox);
+        sampleBox.put("find",Map.of("type","string","maxLength",128));
+        register("read_blocks","Read saved block states and entity positions in an inclusive XYZ box. Optional find filters the first 128 positions by block ID.",sampleBox,"save","x","y","z");
         register("voxel_scan","Count states and sample up to 128 non-air positions in an inclusive box.",box,"x","y","z");
         var save = new LinkedHashMap<>(box);
         save.put("name",Map.of("type","string","maxLength",64));
@@ -138,6 +158,17 @@ public final class StudioServer {
         register("undo", "Undo the last applied patch (one level).", Map.of());
         register("redo", "Reapply the undone patch.", Map.of());
         register("save_copy", "Save the session to the configured new output file once. Never overwrites.", Map.of());
+    }
+
+    private static Map<String,Object> blockOptions(Object label,Object coord) {
+        var map=new LinkedHashMap<String,Object>();
+        map.put("save",label); map.put("name",label);
+        map.put("x",coord); map.put("z",coord);
+        map.put("span",integer(8,160)); map.put("width",integer(320,2048));
+        map.put("bottom",integer(-64,319)); map.put("top",integer(-64,319));
+        map.put("angle",integer(-360,360)); map.put("pitch",integer(-85,90));
+        map.put("interactive",Map.of("type","boolean"));
+        return map;
     }
 
     private static Map<String, Object> integer(int min, int max) {
@@ -227,6 +258,10 @@ public final class StudioServer {
                 return result;
             }
             case "audit_world" -> { return Planning.audit(dimension,a); }
+            case "generate_farm" -> {
+                undo=redo=null;
+                return Planning.farm(dimension,root,a);
+            }
             case "generate_city" -> {
                 undo=redo=null;
                 return Planning.city(dimension,root,a);
@@ -280,6 +315,9 @@ public final class StudioServer {
                 return Map.of("border",atlas.size,"tiles",dimension.getTileCount(),"seed",atlas.seed,
                         "assets",atlas.used,"warnings",atlas.skipped,"recipe",label,"previousCheckpoint",backup,"cachedTiles",atlas.reused.get());
             }
+            case "read_blocks","import_blocks" -> { return SavedBlocks.query(root,a,name.equals("import_blocks")?voxels:null); }
+            case "block_atlas" -> { return new BlockAtlas(root).write(root,a,p->progress=p); }
+            case "render_blocks" -> { return BlockScene.render(root,a); }
             case "render_map" -> {
                 return AtlasPreview.render(dimension,a,Atlas.output(root,label,"ORBIT".equals(a.path("mode").asText())?".html":".png"),world.getBorderSettings().getSize());
             }
@@ -295,7 +333,7 @@ public final class StudioServer {
             }
             case "export_minecraft" -> {
                 progress="Writing Java regions";
-                return Atlas.export(world,root,label);
+                return Atlas.export(world,root,label,a,a.path("includeVoxels").asBoolean()?voxels:null);
             }
         }
         if (name.equals("voxel_batch")) return voxels.batch(a.get("steps"),a.path("preview").asBoolean());
@@ -383,7 +421,10 @@ public final class StudioServer {
                 if (!tools.containsKey(name)) return error(id,-32602,"Unknown tool");
                 try {
                     Object value = call(name,params.has("arguments") ? params.get("arguments") : JSON.createObjectNode());
-                    if(value instanceof AtlasPreview.Frame page && page.png()==null) {
+                    if(value instanceof BlockScene.Result scene) {
+                        result=Map.of("isError",false,"content",List.of(Map.of("type","text","text",JSON.writeValueAsString(scene.summary())),
+                                Map.of("type","image","mimeType","image/png","data",Base64.getEncoder().encodeToString(scene.bytes()))));
+                    } else if(value instanceof AtlasPreview.Frame page && page.png()==null) {
                         result=content(JSON.writeValueAsString(Map.of("viewer",page.path().toString())),false);
                     } else if(value instanceof AtlasPreview.Frame frame) {
                         result=Map.of("isError",false,"content",List.of(Map.of("type","text","text",frame.path().toString()),

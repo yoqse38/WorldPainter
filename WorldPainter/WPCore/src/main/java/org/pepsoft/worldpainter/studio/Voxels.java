@@ -9,7 +9,7 @@ import static java.lang.Math.*;
 
 /** Sparse block workspace in Minecraft XYZ coordinates (Y up). */
 public final class Voxels {
-    public enum Action { HOUSE, BRIDGE, BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, FLOOD, ERASE,
+    public enum Action { FARM, HOUSE, BRIDGE, BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, FLOOD, ERASE,
         DOME, TUBE, ROCK, WELD, MELT, SHATTER, BLEND, FLUID, SURFACE, HOLLOW,
         CLONE, MOVE, STACK, ROTATE, MIRROR, EXTRUDE, SMOOTH, NOISE, GRADIENT, TERRAIN, PASTE }
     public record P(int x, int y, int z) {
@@ -136,6 +136,14 @@ public final class Voxels {
                 double r=pow((2*i+1.0-width)/width,2)+pow((2*k+1.0-depth)/depth,2);
                 boolean edge=i==0 || k==0 || i==width-1 || k==depth-1;
                 switch(action) {
+                    case FARM -> {
+                        if(width<5 || depth<5 || height<2) throw new IllegalArgumentException("Farm needs at least 5 by 2 by 5");
+                        int channels=(width+6)/9;
+                        int lane=(i-1)*channels/(width-2);
+                        boolean ditch=i==1+(2*lane+1)*(width-2)/(2*channels);
+                        if(j==0) out.put(p,edge?"minecraft:oak_planks":ditch?"minecraft:water[level=0]":"minecraft:farmland[moisture=7]");
+                        if(j==1) out.put(p,edge || ditch?AIR:"minecraft:wheat[age="+(5+rng.nextInt(3))+"]");
+                    }
                     case HOUSE -> {
                         if(width<5 || depth<5 || height<7) throw new IllegalArgumentException("House needs at least 5 by 7 by 5");
                         int eaves=height-1-min(width/2,height/3);
@@ -267,8 +275,28 @@ public final class Voxels {
             }
         }
         out.entrySet().removeIf(e->get(e.getKey()).equals(e.getValue()) || mask!=null && !get(e.getKey()).equals(mask));
-        return commit(out,tool.equals("voxel_apply"));
+        return validateAndCommit(out,tool.equals("voxel_apply"));
     }
+
+    Object importCells(Map<P,String> cells) {
+        return validateAndCommit(cells,true);
+    }
+
+    private Object validateAndCommit(Map<P,String> out,boolean apply) {
+        // Validate the result, including a paste or move that contains both soil and crops.
+        for(P p:new ArrayList<>(out.keySet())) {
+            if(crop(out.get(p))) {
+                P below=p.add(0,-1,0);
+                if(!soil(out.getOrDefault(below,get(below)))) throw new IllegalArgumentException("Wheat requires farmland directly below "+p);
+            }
+            P above=p.add(0,1,0);
+            if(!soil(out.get(p)) && crop(get(above)) && !out.containsKey(above)) out.put(above,AIR);
+        }
+        return commit(out,apply);
+    }
+
+    static boolean crop(String state) { return state.equals("minecraft:wheat") || state.startsWith("minecraft:wheat["); }
+    static boolean soil(String state) { return state.equals("minecraft:farmland") || state.startsWith("minecraft:farmland["); }
 
     private Object commit(Map<P,String> out, boolean apply) {
         Map<P,String> before=new HashMap<>();

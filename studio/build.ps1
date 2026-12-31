@@ -15,6 +15,7 @@ $sources = (Get-ChildItem "$core/*.java").FullName
 & javac --release 17 -encoding UTF-8 -proc:none -cp "$annotationsPath;$lib/*" -d $classes @sources "$gui/Main.java" "$gui/App.java" "$gui/SurfaceStudio.java"
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 $jar = "$root/.local/surface-studio.jar"
+Copy-Item "$root/WorldPainter/WPCore/src/main/resources/org/pepsoft/worldpainter/studio/block-atlas.html" "$classes/org/pepsoft/worldpainter/studio/"
 & jar --create --file $jar -C $classes .
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 # The optional private updater requires the official install4j launcher.
@@ -26,7 +27,7 @@ $classpath = "$jar;" + ($deps -join ";")
 @echo off
 java "-Dstudio.textures=$BlockTextures" "-Dorg.pepsoft.worldpainter.classifier=studio" "-Djava.library.path=$bin" "-Dstudio.library=$root/.local/blueprints" -cp "$classpath" org.pepsoft.worldpainter.Main
 "@ | Set-Content -Encoding ascii "$root/.local/WorldPainter-Studio.cmd"
-@{mcpServers=@{worldpainter=@{command='java';args=@('-Djava.awt.headless=true','-cp',$classpath,
+@{mcpServers=@{worldpainter=@{command='java';args=@('-Djava.awt.headless=true','-cp',$classpath,"-Dstudio.assets=$root/.local/assets",
     'org.pepsoft.worldpainter.studio.StudioServer','--new',"$root/.local/Studio.world")}}} |
     ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 "$root/.local/mcp.json"
 Write-Output "Created launcher, overlay JAR and mcp.json in $root/.local"

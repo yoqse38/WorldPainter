@@ -2,6 +2,8 @@
 
 This fork adds a WorldPainter surface editor and a local Model Context Protocol server. The code is an independent implementation. It does not load Axiom or require a Minecraft client.
 
+See [saved block rendering, farms and 3D inspection](BLOCKS.md) for Mojang assets and the interactive block atlas.
+
 See [World generation and Java export](ATLAS.md) for large terrain, interactive previews, checkpoints, asset packs, procedural cities and tests.
 
 ## Windows quick start

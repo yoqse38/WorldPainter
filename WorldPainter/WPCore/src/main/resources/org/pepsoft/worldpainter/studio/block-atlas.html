@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WorldPainter · Block atlas</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(#aecada,#e1e9ea 75%,#f4eddc);font:14px "Segoe UI",sans-serif;color:#163343;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:grab}
+header,nav,footer,#status{position:fixed}header{top:28px;left:32px;pointer-events:none}
+small{font-size:11px;letter-spacing:.18em;text-transform:uppercase;font-weight:700}h1{margin:4px 0;font:36px Georgia}
+nav{top:22px;right:22px;background:#f7faf9ed;padding:12px;border-radius:16px;width:210px;box-shadow:0 6px 20px #193a511c}
+#map{position:relative;cursor:crosshair;overflow:hidden;border-radius:7px;aspect-ratio:1;background:#244c5c}
+img{display:block;width:100%}#marker{position:absolute;border:2px solid white;box-shadow:0 0 0 1px #102e48;transform:translate(-50%,-50%);pointer-events:none}
+form{display:flex;gap:5px;align-items:center;margin-top:10px}
+input,button,select{font:inherit;color:inherit}input[type=number]{width:56px;border:none;border-bottom:1px solid #aebfc2;background:none}
+button{border:0;border-radius:8px;background:#155954;color:white;cursor:pointer;padding:6px 10px}
+#status{left:32px;top:130px;font-weight:600;background:#ffffffb8;padding:5px 10px;border-radius:8px}
+footer{bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:16px;padding:12px 18px;background:#f7faf9f0;border-radius:16px;width:max-content;max-width:96vw;flex-wrap:wrap}
+input[type=range]{width:160px;accent-color:#155954;vertical-align:middle}select{border:0;background:#dfe9e8;border-radius:6px;padding:4px}
+output{display:inline-block;width:30px;text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:760px){nav{width:164px;right:8px;top:8px;padding:8px}input[type=number]{width:42px}form{font-size:12px}#status,header{left:14px}footer{gap:6px;bottom:8px;font-size:12px}header span{display:none}#status{top:97px;font-size:12px}h1{font-size:24px}}
+</style></head><body>
+<canvas aria-label="Saved Minecraft Java blocks"></canvas>
+<header><small>WorldPainter · Java Edition</small><h1>Block atlas</h1><span>Drag to orbit · Shift + drag to pan · Scroll to zoom</span></header>
+<nav><div id="map" title="Select any part of the map"><img alt="Overhead navigation map" draggable="false" id="overview"><div id="marker"></div></div>
+<form><label>X <input type="number" id="x" required></label><label>Z <input type="number" id="z" required></label><button>Go</button></form></nav>
+<div id="status">Loading blocks…</div>
+<footer><label>Area <select id="span"><option>24</option><option>48</option><option selected>80</option><option>112</option></select></label>
+<label>Cut at Y <input id="cut" type="range" min="-64" max="319" value="319"><output>319</output></label>
+<label>Depth <select id="depth"><option selected>16</option><option>32</option><option>64</option><option>128</option></select></label>
+<button id="surface">Surface</button><button id="reset">Reset view</button></footer>
+<script>
+const chunks={@CHUNKS@};
+const $=selector=>document.querySelector(selector), canvas=$('canvas'),gl=canvas.getContext('webgl2',{antialias:true});
+const statusLine=$('#status');
+if(!gl || !window.DecompressionStream){statusLine.textContent='Use a current WebGL 2 browser with DecompressionStream support';throw Error('Missing platform support')}
+const bytes=s=>Uint8Array.from(atob(s),v=>v.charCodeAt(0));
+const models=JSON.parse(new TextDecoder().decode(bytes('@PALETTE@'))),tex=bytes('@TEXTURES@');
+const west=@WEST@,north=@NORTH@,side=@SIZE@;
+$('#overview').src='data:image/png;base64,@MAP@';
+const program=gl.createProgram();
+function shader(type,code){
+ const shader=gl.createShader(type);gl.shaderSource(shader,code);gl.compileShader(shader);
+ if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+ gl.attachShader(program,shader)
+}
+shader(gl.VERTEX_SHADER,`#version 300 es
+in vec3 p;in vec4 uv;out vec4 attr;uniform vec4 camera;uniform vec3 pan;
+void main(){
+ float a=camera.x,b=camera.y,x=p.x*cos(a)-p.z*sin(a),z=p.x*sin(a)+p.z*cos(a),y=p.y-pan.z;
+ gl_Position=vec4(vec2(x*camera.z,(y*cos(b)-z*sin(b))*camera.w)+pan.xy,-(z*cos(b)+y*sin(b))/450.,1.);
+ attr=uv;
+}`);
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;
+in vec4 attr;uniform highp sampler2DArray atlas;out vec4 color;
+void main(){
+ vec4 c=texture(atlas,vec3(attr.xy/16.,attr.z));
+ if(c.a<.32)discard;
+ color=vec4(c.rgb*attr.w,c.a);
+}`);
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+const target=gl.TEXTURE_2D_ARRAY;
+gl.bindTexture(target,gl.createTexture());
+gl.texImage3D(target,0,gl.RGBA8,16,16,tex.length/1024,0,gl.RGBA,gl.UNSIGNED_BYTE,tex);
+gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+for(let [name,n,offset] of [['p',3,0],['uv',4,12]]){
+ const loc=gl.getAttribLocation(program,name);
+ gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,n,gl.FLOAT,false,28,offset)
+}
+const loc=name=>gl.getUniformLocation(program,name);
+let yaw,pitch,zoom,dx,dy,drag,area=80,mid=0,rise=0,count=0,opaque=0;
+function draw(){
+ gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ if(!count)return;
+ const ratio=canvas.width/canvas.height,s=zoom*Math.min(1.25*ratio/area,1.61/(area*.76+rise*.82));
+ gl.uniform4f(loc('camera'),yaw,pitch,s/ratio,s);gl.uniform3f(loc('pan'),dx,dy,mid);
+ gl.disable(gl.BLEND);gl.drawElements(gl.TRIANGLES,opaque*6,gl.UNSIGNED_INT,0);
+ gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+ gl.drawElements(gl.TRIANGLES,(count-opaque)*6,gl.UNSIGNED_INT,opaque*24);
+}
+function reset(){yaw=.49;pitch=.54;zoom=1;dx=dy=0;draw()}
+function resize(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;draw()}
+const cache=new Map();
+async function unpack(key){
+ if(!chunks[key])return null;
+ if(cache.has(key))return cache.get(key);
+ const stream=new Blob([bytes(chunks[key])]).stream().pipeThrough(new DecompressionStream('deflate'));
+ const column=new Uint16Array(await new Response(stream).arrayBuffer());
+ cache.set(key,column);
+ if(cache.size>200)cache.delete(cache.keys().next().value);
+ return column
+}
+let ticket=0;
+async function build(){
+ const current=++ticket,cut=+$('#cut').value,depth=+$('#depth').value,n=+$('#span').value;
+ const cx=+$('#x').value,cz=+$('#z').value,left=cx-n/2,top=cz-n/2;
+ const marker=$('#marker').style;
+ marker.left=(cx-west)*100/side+'%';marker.top=(cz-north)*100/side+'%';marker.width=marker.height=n*100/side+'%';
+ statusLine.textContent='Reading chunks…';
+ const grid=new Map(),jobs=[];
+ for(let i=left>>4;i<=((left+n-1)>>4);i++)for(let k=top>>4;k<=((top+n-1)>>4);k++){
+  const key=i+','+k;jobs.push(unpack(key).then(c=>grid.set(key,c)))
+ }
+ await Promise.all(jobs);
+ if(ticket!==current)return;
+ const plane=n*n,highest=new Int16Array(plane),columns=[],offsets=[];
+ let base=320,high=-65;
+ for(let k=0;k<n;k++)for(let i=0;i<n;i++){
+  const x=left+i,z=top+k,column=grid.get((x>>4)+','+(z>>4)),idx=(x&15)+(z&15)*16;
+  columns.push(column);offsets.push(idx);
+  let h=column?Math.min(cut,column.length/256-65):-65;
+  while(h>=-64&&!column[(h+64)*256+idx])h--;
+  highest[k*n+i]=h;
+  if(h>=-64){base=Math.min(base,h);high=Math.max(high,h)}
+ }
+ if(high<base){statusLine.textContent='No blocks here. Select another area.';count=0;draw();return}
+ base=Math.max(-64,base-depth);
+ const data=new Uint16Array(plane*(high-base+1)),delta=[1,-1,plane,-plane,n,-n];
+ for(let p=0;p<plane;p++)for(let y=base;y<=highest[p];y++)data[p+plane*(y-base)]=columns[p][(y+64)*256+offsets[p]];
+ let buffer=new Float32Array(28*32768),faces=0;
+ const water=[];
+ function emit(f,x,y,z,submerged){
+  if(faces>=400000)throw Error('Choose a smaller area or depth');
+  if(faces*28===buffer.length){const bigger=new Float32Array(buffer.length*2);bigger.set(buffer);buffer=bigger}
+  let q=faces++*28;
+  for(let v=0;v<4;v++){
+   const h=f.xyz[3*v+1];
+   buffer[q++]=x+f.xyz[3*v];buffer[q++]=y+(submerged&&h>0?1:h);buffer[q++]=z+f.xyz[3*v+2];
+   buffer[q++]=f.uv[v*2];buffer[q++]=f.uv[v*2+1];buffer[q++]=f.texture;buffer[q++]=f.light/255
+  }
+ }
+ for(let p=0;p<data.length;p++){
+  if(!data[p])continue;
+  const m=models[data[p]],i=p%n,k=Math.floor(p/n)%n,j=Math.floor(p/plane)+base;
+  let mask=0,under=false;
+  for(let f=0;f<6;f++){
+   if((f===0&&i===n-1)||(f===1&&i===0)||(f===4&&k===n-1)||(f===5&&k===0))continue;
+   const other=models[data[p+delta[f]]];
+   if(!other)continue;
+   if(other.solid||m.glass&&other.name===m.name)mask|=1<<f;
+   if(f===2&&other.name==='water'&&m.name==='water')under=true
+  }
+  if(mask===63)continue;
+  for(const f of m.faces) {
+   if(f.cull>=0 && (mask&(1<<f.cull)))continue;
+   if(f.water)water.push([f,i-n/2,j,k-n/2,under]);else emit(f,i-n/2,j,k-n/2,false)
+  }
+ }
+ opaque=faces;for(const args of water)emit(...args);
+ const indices=new Uint32Array(faces*6);
+ for(let i=0;i<faces;i++){const p=i*4;indices.set([p,p+1,p+2,p,p+2,p+3],i*6)}
+ gl.bufferData(gl.ARRAY_BUFFER,buffer.subarray(0,faces*28),gl.DYNAMIC_DRAW);
+ gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.DYNAMIC_DRAW);
+ count=faces;area=n;rise=high-base+1;mid=(base+high+1)/2;
+ statusLine.textContent='Y '+base+' to '+high+'   ·   '+count.toLocaleString()+' faces';
+ draw()
+}
+function load(){build().catch(e=>{statusLine.textContent=e.message})}
+function jump(x,z){
+ $('#x').value=Math.max(west,Math.min(west+side-1,Math.floor(x)));
+ $('#z').value=Math.max(north,Math.min(north+side-1,Math.floor(z)));load()
+}
+$('#map').onclick=e=>{const b=$('#map').getBoundingClientRect();jump(west+(e.clientX-b.left)*side/b.width,north+(e.clientY-b.top)*side/b.height)};
+$('form').onsubmit=e=>{e.preventDefault();jump(+$('#x').value,+$('#z').value)};
+canvas.onpointerdown=e=>{drag=e;canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{
+ if(!drag)return;let x=e.clientX-drag.clientX,y=e.clientY-drag.clientY;
+ if(e.shiftKey){dx+=2*x/innerWidth;dy-=2*y/innerHeight}else{yaw+=x*.007;pitch=Math.max(-1.5,Math.min(1.56,pitch+y*.007))}
+ drag=e;draw()
+};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onwheel=e=>{zoom=Math.max(.3,Math.min(24,zoom*Math.exp(-e.deltaY*.001)));draw()};
+$('#cut').oninput=()=>{$('output').textContent=$('#cut').value};
+$('#surface').onclick=()=>{$('#cut').value=319;$('#cut').oninput();load()};
+$('#reset').onclick=reset;$('#span').onchange=$('#depth').onchange=$('#cut').onchange=load;
+window.onresize=resize;reset();resize();
+const params=new URLSearchParams(location.search);
+for(const id of ["span","depth","cut"]){
+ const el=$("#"+id),v=params.get(id);
+ if(v!==null && (id==="cut" || Array.from(el.options).some(o=>o.value===v)))el.value=v;
+}
+$("#cut").oninput();
+const param=(k,n)=>params.has(k)&&Number.isFinite(+params.get(k))?+params.get(k):n;
+jump(param("x",west+side/2),param("z",north+side/2));
+</script></body></html>

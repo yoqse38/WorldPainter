@@ -1,5 +1,7 @@
 # WorldPainter
 
+[Explore exported Minecraft chunks in a textured 3D block atlas](studio/BLOCKS.md).
+
 [Generate a 1,000 × 1,000 world, preview it in 3D and export to Minecraft Java](studio/ATLAS.md).
 
 This fork includes [Block Studio, Surface Studio and the local MCP server](studio/README.md). See the guide for setup, brush examples, tests and feature coverage.

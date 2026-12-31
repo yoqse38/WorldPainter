@@ -31,6 +31,7 @@ final class Landscape {
         int radius=max(dims.x,dims.y)/2+1;
         if(radius>64 || dims.z>192 || (long)dims.x*dims.y*dims.z>131072) throw new IllegalArgumentException("Oversized blueprint");
         obj.setAttribute(WPObject.ATTRIBUTE_OFFSET,new Point3i(-dims.x/2,-dims.y/2,0));
+        if(a.path("level").asBoolean(true)) obj.setAttribute(WPObject.ATTRIBUTE_COLLISION_MODE,WPObject.COLLISION_MODE_NONE);
         var layer=Atlas.layer(name,List.of(obj));
         int count=a.path("count").asInt(1),span=a.path("span").asInt(1);
         int cx=a.path("x").asInt(), cz=a.path("y").asInt();
