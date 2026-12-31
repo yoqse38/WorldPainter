@@ -4388,6 +4388,15 @@ public final class App extends JFrame implements BrushControl,
         });
         menuItem.setMnemonic('s');
         menu.add(menuItem);
+        menu.addSeparator();
+        JMenuItem studio = new JMenuItem("Surface Studio...");
+        studio.addActionListener(event -> {
+            if (dimension != null) {
+                SurfaceStudio.showDialog(this, dimension, view.getViewCentreInWorldCoords());
+                view.repaint();
+            }
+        });
+        menu.add(studio);
         menu.putClientProperty(KEY_HELP_KEY, "Menu/Tools");
         return menu;
     }

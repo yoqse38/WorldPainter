@@ -1,0 +1,26 @@
+param(
+    [string]$WorldPainterHome = "$PSScriptRoot/../.local/wp/WorldPainter",
+    [string]$Annotations = "$PSScriptRoot/../.local/annotations.jar"
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path "$PSScriptRoot/..").Path
+$lib = (Resolve-Path "$WorldPainterHome/lib").Path
+$annotationsPath = (Resolve-Path $Annotations).Path
+$classes = "$root/.local/classes"
+New-Item -Type Directory -Force $classes | Out-Null
+$core = "$root/WorldPainter/WPCore/src/main/java/org/pepsoft/worldpainter/studio"
+$gui = "$root/WorldPainter/WPGUI/src/main/java/org/pepsoft/worldpainter"
+& javac --release 17 -encoding UTF-8 -proc:none -cp "$annotationsPath;$lib/*" -d $classes "$core/Brush.java" "$core/StudioServer.java" "$gui/App.java" "$gui/SurfaceStudio.java"
+if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
+$jar = "$root/.local/surface-studio.jar"
+& jar --create --file $jar -C $classes .
+if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+$classpath = "$jar;$lib/*"
+@"
+@echo off
+java -cp "$classpath" org.pepsoft.worldpainter.Main
+"@ | Set-Content -Encoding ascii "$root/.local/WorldPainter-Studio.cmd"
+@{mcpServers=@{worldpainter=@{command='java';args=@('-Djava.awt.headless=true','-cp',$classpath,
+    'org.pepsoft.worldpainter.studio.StudioServer','--new',"$root/.local/Studio.world")}}} |
+    ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 "$root/.local/mcp.json"
+Write-Output "Created launcher, overlay JAR and mcp.json in $root/.local"
