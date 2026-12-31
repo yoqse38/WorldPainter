@@ -119,6 +119,7 @@ public final class BlockStudio extends JFrame {
     private record Face(Polygon shape,P block,P neighbour) {}
     private final class CanvasView extends JPanel {
         private int scale=22,turn,cx,cy,cz;
+        private final BlockTextures textures=new BlockTextures();
         private final List<Face> faces=new ArrayList<>();
 
         CanvasView() {
@@ -160,7 +161,9 @@ public final class BlockStudio extends JFrame {
         private void face(Graphics g,P p,P n,Color c,Point... vertices) {
             Polygon poly=new Polygon();
             for(Point q:vertices) poly.addPoint(q.x,q.y);
-            g.setColor(c);g.fillPolygon(poly);
+            if(!textures.draw(g,model.get(p),p.y()!=n.y(),p.y()!=n.y()?0:p.x()!=n.x()?80:44,vertices)) {
+                g.setColor(c);g.fillPolygon(poly);
+            }
             g.setColor(new Color(0x26313c));g.drawPolygon(poly);
             faces.add(new Face(poly,p,n));
         }

@@ -1,5 +1,6 @@
 param(
     [string]$WorldPainterHome = "$PSScriptRoot/../.local/wp/WorldPainter",
+    [string]$BlockTextures = "$PSScriptRoot/../.local/assets/textures/block",
     [string]$Annotations = "$PSScriptRoot/../.local/annotations.jar"
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,7 @@ $bin = (Resolve-Path "$WorldPainterHome/bin").Path
 $classpath = "$jar;" + ($deps -join ";")
 @"
 @echo off
-java "-Dorg.pepsoft.worldpainter.classifier=studio" "-Djava.library.path=$bin" "-Dstudio.library=$root/.local/blueprints" -cp "$classpath" org.pepsoft.worldpainter.Main
+java "-Dstudio.textures=$BlockTextures" "-Dorg.pepsoft.worldpainter.classifier=studio" "-Djava.library.path=$bin" "-Dstudio.library=$root/.local/blueprints" -cp "$classpath" org.pepsoft.worldpainter.Main
 "@ | Set-Content -Encoding ascii "$root/.local/WorldPainter-Studio.cmd"
 @{mcpServers=@{worldpainter=@{command='java';args=@('-Djava.awt.headless=true','-cp',$classpath,
     'org.pepsoft.worldpainter.studio.StudioServer','--new',"$root/.local/Studio.world")}}} |

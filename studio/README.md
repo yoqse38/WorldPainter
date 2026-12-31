@@ -2,6 +2,8 @@
 
 This fork adds a WorldPainter surface editor and a local Model Context Protocol server. The code is an independent implementation. It does not load Axiom or require a Minecraft client.
 
+See [World generation and Java export](ATLAS.md) for large terrain, interactive previews, checkpoints, asset packs, procedural cities and tests.
+
 ## Windows quick start
 
 Use JDK 17 on PATH. From the repository root, run these commands in PowerShell with a fresh .local directory. The two dependencies stay local.
@@ -52,7 +54,7 @@ Shapes include BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, DOME, TUBE an
 
 CLONE and MOVE take dx, dy, dz offsets. STACK and EXTRUDE repeat by that vector for copies steps. ROTATE turns a box clockwise around Y and reanchors it to its minimum corner. MIRROR reverses X. The symmetry option reflects additional writes across X or Z at the start. Facing and simple axis properties transform, but complex states such as rails and stair corners may need manual adjustment.
 
-The workspace allows 262144 solid blocks within ±4096 on each axis. A selection can cover 131072 cells. Blocks use colour-coded cubes. Some offline Axiom features remain incomplete, including entity and NBT editing, full block model rendering, physics, arbitrary script brushes, persistent freeform 3D selections and advanced deformation tools. There is no in-game integration.
+The workspace allows 262144 solid blocks within ±4096 on each axis. A selection can cover 131072 cells. Blocks use optional local cube textures with colour fallbacks. Some offline Axiom features remain incomplete, including entity and NBT editing, full block model rendering, physics, arbitrary script brushes, persistent freeform 3D selections and advanced deformation tools. There is no in-game integration.
 
 ## Desktop
 

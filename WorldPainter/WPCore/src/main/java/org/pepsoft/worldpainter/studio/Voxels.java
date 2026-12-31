@@ -9,7 +9,7 @@ import static java.lang.Math.*;
 
 /** Sparse block workspace in Minecraft XYZ coordinates (Y up). */
 public final class Voxels {
-    public enum Action { BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, FLOOD, ERASE,
+    public enum Action { HOUSE, BRIDGE, BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, FLOOD, ERASE,
         DOME, TUBE, ROCK, WELD, MELT, SHATTER, BLEND, FLUID, SURFACE, HOLLOW,
         CLONE, MOVE, STACK, ROTATE, MIRROR, EXTRUDE, SMOOTH, NOISE, GRADIENT, TERRAIN, PASTE }
     public record P(int x, int y, int z) {
@@ -20,7 +20,8 @@ public final class Voxels {
     final Map<P,String> blocks = new HashMap<>();
     private final Deque<Change> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
     private final Blueprints library;
-    private final org.pepsoft.worldpainter.Dimension terrain;
+    private org.pepsoft.worldpainter.Dimension terrain;
+    void setTerrain(org.pepsoft.worldpainter.Dimension terrain) { this.terrain=terrain; }
 
     public Voxels(Path folder, org.pepsoft.worldpainter.Dimension terrain) {
         library = new Blueprints(folder);
@@ -135,6 +136,31 @@ public final class Voxels {
                 double r=pow((2*i+1.0-width)/width,2)+pow((2*k+1.0-depth)/depth,2);
                 boolean edge=i==0 || k==0 || i==width-1 || k==depth-1;
                 switch(action) {
+                    case HOUSE -> {
+                        if(width<5 || depth<5 || height<7) throw new IllegalArgumentException("House needs at least 5 by 7 by 5");
+                        int eaves=height-1-min(width/2,height/3);
+                        int roof=eaves+min(min(i,width-1-i),height-1-eaves);
+                        boolean corner=(i==0 || i==width-1) && (k==0 || k==depth-1);
+                        String s=AIR;
+                        if(j==0) s=block;
+                        else if(j==roof || j<roof && j>=eaves && edge) s=second;
+                        else if(j<eaves) {
+                            if(corner) s="minecraft:spruce_log";
+                            else if(edge) {
+                                s=j%4==2 && (i+k)%3==1?"minecraft:glass":block;
+                                if(k==0 && i==width/2 && j<=2) s=AIR;
+                            } else if(j%4==0 && i!=1) s=second;
+                            else if(i==1 && k==depth-2) s="minecraft:ladder[facing=east]";
+                        }
+                        out.put(p,s);
+                    }
+                    case BRIDGE -> {
+                        double t=i/(double)max(1,width-1);
+                        int deck=(int)round(max(0,height-3)*4*t*(1-t));
+                        if(j==deck) out.put(p,block);
+                        else if(j<deck && i%8==0 && (k==0 || k==depth-1)) out.put(p,block);
+                        else if(j==deck+1 && (k==0 || k==depth-1)) out.put(p,second);
+                    }
                     case DOME -> { if(r+pow((j+.5)/height,2)<=1) out.put(p,block); }
                     case TUBE -> {
                         double inner=pow((2*i+1.0-width)/max(1,width-2),2)+pow((2*k+1.0-depth)/max(1,depth-2),2);
@@ -224,6 +250,21 @@ public final class Voxels {
             out.forEach((p,s)->reflected.put(symmetry.equals("X") ? new P(2*x-p.x,p.y,p.z)
                     : new P(p.x,p.y,2*z-p.z),orient(s,Action.MIRROR,symmetry.equals("Z"))));
             reflected.forEach(out::putIfAbsent);
+        }
+        switch(a.path("combine").asText("REPLACE")) {
+            case "UNION" -> out.entrySet().removeIf(e->e.getValue().equals(AIR) || blocks.containsKey(e.getKey()));
+            case "SUBTRACT" -> {
+                out.values().removeIf(AIR::equals);
+                out.replaceAll((p,s)->AIR);
+            }
+            case "INTERSECT" -> {
+                Map<P,String> shape=new HashMap<>(out);
+                out.clear();
+                for(P p:blocks.keySet()) {
+                    if(p.x>=X && p.y>=Y && p.z>=Z && p.x<X+width && p.y<Y+height && p.z<Z+depth
+                            && shape.getOrDefault(p,AIR).equals(AIR)) out.put(p,AIR);
+                }
+            }
         }
         out.entrySet().removeIf(e->get(e.getKey()).equals(e.getValue()) || mask!=null && !get(e.getKey()).equals(mask));
         return commit(out,tool.equals("voxel_apply"));

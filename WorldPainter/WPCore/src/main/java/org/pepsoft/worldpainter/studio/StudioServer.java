@@ -16,9 +16,14 @@ import static org.pepsoft.worldpainter.Dimension.Anchor.NORMAL_DETAIL;
 /** Local stdio MCP server. Paths are chosen by the operator at startup only. */
 public final class StudioServer {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private final World2 world;
-    private final Dimension dimension;
+    private World2 world;
+    private Dimension dimension;
     private final Voxels voxels;
+    private volatile String progress = "Idle";
+    private volatile Object jobResult;
+    private volatile boolean busy;
+    private final Map<String,Path> checkpoints=new HashMap<>();
+    private final Map<String, JsonNode> recipes = new HashMap<>();
     private final Path output;
     private Brush.Patch undo, redo;
     private final Map<String, Map<String, Object>> tools = new LinkedHashMap<>();
@@ -28,6 +33,48 @@ public final class StudioServer {
         this.output = output;
         dimension = Objects.requireNonNull(world.getDimension(NORMAL_DETAIL), "No surface dimension");
         voxels = new Voxels(output.resolveSibling("blueprints"), dimension);
+        var recipe=new LinkedHashMap<String,Object>();
+        recipe.put("size",integer(256,16384));
+        recipe.put("seed",integer(Integer.MIN_VALUE,Integer.MAX_VALUE));
+        recipe.put("style",choice(new String[]{"ISLAND","CONTINENT","FLAT"}));
+        recipe.put("mountains",integer(0,180));
+        recipe.put("sea",integer(32,100));
+        recipe.put("erosion",integer(0,12));
+        for(String option:List.of("rivers","biomes","forest","caves","roads","settlements","assets","background","diskCache","autoCheckpoint")) {
+            recipe.put(option,Map.of("type","boolean"));
+        }
+        var label=Map.of("type","string","maxLength",48);
+        recipe.put("name",label);
+        register("create_world","Replace in-memory surface with a seeded Java world. Save first. size is exact square border, tiles padded to 128. Default 1000. assets opts into trusted local packs. Optional background and recipe name.",recipe,"size");
+        register("expand_world","Expand a studio-generated terrain preserving existing tiles. Use original seed and style. Back up first.",recipe,"size");
+        register("checkpoints","List available named snapshots in this session.",Map.of());
+        register("checkpoint","Write a new named .world snapshot beside configured output.",Map.of("name",label),"name");
+        register("export_minecraft","Export Minecraft Java save in a new folder beside configured output.",Map.of("name",label,"background",Map.of("type","boolean")),"name");
+        register("job_status","Poll a background job. Wait until busy is false.",Map.of());
+        register("render_map","ORBIT writes an interactive offline HTML terrain mesh. PNG mode RELIEF projects 3D terrain and approximate canopy, not exported blocks. Other modes are overhead. Use span to zoom.",
+                Map.of("name",label,"mode",choice(new String[]{"ORBIT","RELIEF","OVERHEAD","HEIGHT","SLOPE","BIOME","OBJECTS"}),
+                        "angle",integer(-360,360),"width",integer(256,2048),"span",integer(16,16384),
+                        "x",integer(-30000000,30000000),"y",integer(-30000000,30000000)),"name");
+        var variant=new LinkedHashMap<>(recipe);
+        variant.put("source",label);
+        register("regenerate","Rebuild a named recipe with selected settings overridden. Replaces working surface. Checkpoint manual edits first.",variant,"source","name");
+        register("recipes","List generation recipes stored in this session.",Map.of());
+        register("restore_checkpoint","Reload a checkpoint created in this session. Replaces working terrain.",Map.of("name",label),"name");
+        var coord=integer(-8192,8192);
+        register("scatter_blueprints","Add a native WorldPainter object layer from a trusted local .schem. Sample dry sites in span centred on x,y. level flattens foundations. Save first.",
+                Map.of("name",label,"x",coord,"y",coord,"span",integer(1,16384),"spacing",integer(1,512),
+                        "count",integer(1,10000),"seed",coord,"level",Map.of("type","boolean"),"tolerance",integer(0,64)),"name","x","y");
+        register("simulate_erosion","Hydraulic droplet erosion centred on x,y. Checkpoint before editing.",
+                Map.of("x",coord,"y",coord,"span",integer(16,2048),"iterations",integer(1,10),"seed",coord),"x","y");
+        register("generate_road","Grade a gravel route using A* with slope and water penalties. Crossings are raised causeways.",
+                Map.of("x",coord,"y",coord,"x2",coord,"y2",coord,"radius",integer(1,8)),"x","y","x2","y2");
+        register("generate_city","Generate a street grid of procedural houses on dry land. blocks is lots per side. Checkpoint first.",
+                Map.of("x",coord,"y",coord,"blocks",integer(1,24),"seed",coord),"x","y");
+        register("custom_layers","List native custom object layers and export visibility. Index is local to this world.",Map.of());
+        register("set_layer","Show or hide an existing custom layer in the editor and optionally include it in Minecraft export.",
+                Map.of("index",integer(0,65535),"visible",Map.of("type","boolean"),"export",Map.of("type","boolean")),"index");
+        register("audit_world","Measure gravel network components and potential unsupported object anchors on current terrain.",
+                Map.of("x",coord,"y",coord,"span",integer(16,2048)));
         var xyz = new LinkedHashMap<String,Object>();
         for (String key : List.of("x","y","z")) xyz.put(key,integer(-4096,4096));
         register("voxel_sample","Read one block in the separate 3D workspace. Y is up.",xyz,"x","y","z");
@@ -43,6 +90,7 @@ public final class StudioServer {
         register("voxel_redo","Redo a 3D edit.",Map.of());
         var args = new LinkedHashMap<>(save);
         args.put("action",choice(Voxels.Action.values()));
+        args.put("combine",choice(new String[]{"REPLACE","UNION","SUBTRACT","INTERSECT"}));
         for (String key : List.of("block","second","mask")) args.put(key,Map.of("type","string","maxLength",256));
         for (String key : List.of("dx","dy","dz")) args.put(key,integer(-4096,4096));
         args.put("copies",integer(1,32));
@@ -135,8 +183,121 @@ public final class StudioServer {
         }
     }
 
-    private Object call(String name, JsonNode a) throws IOException {
+    private Object call(String name, JsonNode a) throws Exception {
         validate(a, JSON.valueToTree(tools.get(name).get("inputSchema")));
+        if(name.equals("job_status")) return Map.of("busy",busy,"progress",progress,"result",jobResult==null?"":jobResult);
+        if(busy) throw new IllegalStateException("A background job is active");
+        if(a.path("background").asBoolean(false)) {
+            busy=true;
+            progress="Starting";
+            jobResult=null;
+            new Thread(()->{
+                try {
+                    jobResult=operation(name,a);
+                    progress="Finished";
+                } catch(Exception e) {
+                    e.printStackTrace(System.err);
+                    progress="Failed";
+                    jobResult=e.toString();
+                } finally { busy=false; }
+            },"World generation").start();
+            return Map.of("started",name);
+        }
+        return operation(name,a);
+    }
+
+    private Object operation(String name,JsonNode a) throws Exception {
+        Path root=output.getParent();
+        String label=a.path("name").asText("Atlas");
+        switch(name) {
+            case "custom_layers","set_layer" -> {
+                var layers=dimension.getCustomLayers();
+                if(name.equals("set_layer")) {
+                    int index=a.get("index").intValue();
+                    if(index>=layers.size()) throw new IllegalArgumentException("Unknown layer");
+                    var layer=layers.get(index);
+                    if(a.has("visible")) layer.setHide(!a.get("visible").asBoolean());
+                    if(a.has("export")) layer.setExport(a.get("export").asBoolean());
+                }
+                List<Object> result=new ArrayList<>();
+                for(int i=0;i<layers.size();i++) {
+                    var layer=layers.get(i);
+                    result.add(Map.of("index",i,"name",layer.getName(),"visible",!layer.isHide(),"export",layer.isExport()));
+                }
+                return result;
+            }
+            case "audit_world" -> { return Planning.audit(dimension,a); }
+            case "generate_city" -> {
+                undo=redo=null;
+                return Planning.city(dimension,root,a);
+            }
+            case "checkpoints" -> { return checkpoints.keySet(); }
+            case "recipes" -> { return recipes; }
+            case "regenerate" -> {
+                JsonNode base=recipes.get(a.path("source").asText());
+                if(base==null) throw new IllegalArgumentException("Unknown source recipe");
+                var adjusted=(com.fasterxml.jackson.databind.node.ObjectNode)base.deepCopy();
+                adjusted.setAll((com.fasterxml.jackson.databind.node.ObjectNode)a);
+                adjusted.remove("source");
+                return operation("create_world",adjusted);
+            }
+            case "restore_checkpoint" -> {
+                Path file=checkpoints.get(label);
+                if(file==null || !Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("Unknown checkpoint");
+                var io=new WorldIO();
+                io.load(Files.newInputStream(file));
+                world=io.getWorld();
+                dimension=world.getDimension(NORMAL_DETAIL);
+                voxels.setTerrain(dimension);
+                undo=redo=null;
+                return Map.of("restored",label);
+            }
+            case "scatter_blueprints","simulate_erosion","generate_road" -> {
+                Object result=switch(name) {
+                    case "simulate_erosion" -> Landscape.erosion(dimension,a);
+                    case "generate_road" -> Landscape.route(dimension,a);
+                    default -> Landscape.scatter(dimension,root,a);
+                };
+                undo=redo=null;
+                return result;
+            }
+            case "create_world","expand_world" -> {
+                var atlas=new Atlas(a,root,p->progress=p);
+                boolean expanding=name.equals("expand_world");
+                if(expanding && (atlas.size<=world.getBorderSettings().getSize() || dimension.getMinHeight()!=-64 || dimension.getMaxHeight()!=320)) {
+                    throw new IllegalArgumentException("Expected larger size and Studio height range");
+                }
+                String backup="";
+                if(a.path("autoCheckpoint").asBoolean(expanding || !recipes.isEmpty())) {
+                    backup="auto-"+UUID.randomUUID();
+                    operation("checkpoint",JSON.createObjectNode().put("name",backup));
+                }
+                world=atlas.generate(expanding?world:null);
+                dimension=world.getDimension(NORMAL_DETAIL);
+                voxels.setTerrain(dimension);
+                undo=redo=null;
+                recipes.put(label,a.deepCopy());
+                return Map.of("border",atlas.size,"tiles",dimension.getTileCount(),"seed",atlas.seed,
+                        "assets",atlas.used,"warnings",atlas.skipped,"recipe",label,"previousCheckpoint",backup,"cachedTiles",atlas.reused.get());
+            }
+            case "render_map" -> {
+                return AtlasPreview.render(dimension,a,Atlas.output(root,label,"ORBIT".equals(a.path("mode").asText())?".html":".png"),world.getBorderSettings().getSize());
+            }
+            case "checkpoint" -> {
+                Path dest=Atlas.output(root,label,".world");
+                Path temp=Files.createTempFile(root,"snapshot-",".tmp");
+                try {
+                    new WorldIO(world).save(Files.newOutputStream(temp));
+                    Files.move(temp,dest);
+                } finally { Files.deleteIfExists(temp); }
+                checkpoints.put(label,dest);
+                return Map.of("saved",dest.toString());
+            }
+            case "export_minecraft" -> {
+                progress="Writing Java regions";
+                return Atlas.export(world,root,label);
+            }
+        }
         if (name.equals("voxel_batch")) return voxels.batch(a.get("steps"),a.path("preview").asBoolean());
         if (name.startsWith("voxel_") || name.startsWith("blueprint_")) return voxels.run(name,a);
         int x = a.path("x").asInt(), y = a.path("y").asInt();
@@ -144,7 +305,7 @@ public final class StudioServer {
         switch (name) {
             case "world_info" -> {
                 var r = dimension.getExtent();
-                return Map.of("name",world.getName(),"minHeight",dimension.getMinHeight(),
+                return Map.of("name",world.getName(),"border",world.getBorderSettings().getSize(),"minHeight",dimension.getMinHeight(),
                         "maxHeightExclusive",dimension.getMaxHeight(),"tileBoundsXYWH",List.of(r.x,r.y,r.width,r.height));
             }
             case "sample" -> { return Brush.Cell.read(dimension,x,y); }
@@ -222,8 +383,14 @@ public final class StudioServer {
                 if (!tools.containsKey(name)) return error(id,-32602,"Unknown tool");
                 try {
                     Object value = call(name,params.has("arguments") ? params.get("arguments") : JSON.createObjectNode());
-                    result = content(JSON.writeValueAsString(value),false);
+                    if(value instanceof AtlasPreview.Frame page && page.png()==null) {
+                        result=content(JSON.writeValueAsString(Map.of("viewer",page.path().toString())),false);
+                    } else if(value instanceof AtlasPreview.Frame frame) {
+                        result=Map.of("isError",false,"content",List.of(Map.of("type","text","text",frame.path().toString()),
+                                Map.of("type","image","mimeType","image/png","data",Base64.getEncoder().encodeToString(frame.png()))));
+                    } else result = content(JSON.writeValueAsString(value),false);
                 } catch (Exception e) {
+                    e.printStackTrace(System.err);
                     result = content(e.toString(),true);
                 }
             }

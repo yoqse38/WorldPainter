@@ -21,7 +21,7 @@ def session(source, output, requests):
     assert result.returncode == 0, result.stderr
     replies = list(map(json.loads, result.stdout.splitlines()))
     assert [r["id"] for r in replies] == list(range(1, len(messages)))
-    assert len(replies[1]["result"]["tools"]) == 18
+    assert {"voxel_batch", "render_map", "create_world", "export_minecraft"} <= {tool["name"] for tool in replies[1]["result"]["tools"]}
     for request, reply in zip(requests, replies[2:]):
         value = reply["result"]
         text = value["content"][0]["text"]
@@ -104,3 +104,14 @@ with tempfile.TemporaryDirectory() as folder:
     assert results[1] == results[4] == results[6] and results[1]["total"] == 0
     assert "outside" in results[5]
     print("Passed atomic batch, preview and rollback tests.")
+    solid = dict(x=0,y=0,z=0,x2=8,y2=9,z2=8,action="BOX")
+    r = list(session("--new",file,[
+        ("voxel_preview",dict(solid,action="HOUSE")),
+        ("voxel_preview",dict(solid,action="BRIDGE")),
+        ("voxel_apply",solid),
+        ("voxel_apply",dict(solid,action="ELLIPSOID",combine="INTERSECT")),
+        ("voxel_apply",dict(solid,action="ELLIPSOID",combine="SUBTRACT")),
+        ("voxel_apply",dict(solid,combine="UNION"))]))
+    assert r[0]["changed"] and r[1]["changed"]
+    assert 0 < r[3]["resultSize"] < 810 and r[4]["resultSize"] == 0 and r[5]["resultSize"] == 810
+    print("Passed house, arched bridge and boolean geometry tests.")
