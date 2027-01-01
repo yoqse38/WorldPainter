@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
         if fail:
             return result["content"][0]["text"]
         value = json.loads(result["content"][0]["text"])
-        if tool=="render_blocks":
+        if tool in ("render_blocks","world_view"):
             data = base64.b64decode(result["content"][1]["data"])
             assert data[:4]==b"\x89PNG" and pathlib.Path(value["png"]).read_bytes()==data
             if value["viewer"]:
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as temp:
         rpc("notifications/initialized",{})
         print(len(rpc("tools/list",{})["tools"]),"tools")
         call("create_world",size=256,seed=817,settlements=False)
-        call("generate_farm",x=-12,z=5,width=19,length=15)
+        farm=call("generate_farm",x=-12,z=5,width=19,length=15)
         base=dict(x=0,y=96,z=0)
         assert "farmland" in call("voxel_apply",action="BOX",block="wheat",fail=True,**base)
         call("voxel_apply",action="BOX",block="farmland[moisture=7]",**base)
@@ -70,6 +70,41 @@ with tempfile.TemporaryDirectory() as temp:
         html=pathlib.Path(atlas["viewer"]).read_text(encoding="utf8")
         assert "@CHUNKS@" not in html and "DecompressionStream" in html
         assert "FileAlreadyExists" in call("block_atlas",save="Farm",name="Browse",size=256,fail=True)
+        view=call("world_view",save="Farm",name="Complete",size=256)
+        page=pathlib.Path(view["viewer"]).read_text(encoding="utf8")
+        assert "DecompressionStream" not in page and "@NAME@" not in page and "@DATA@" not in page
+        assert view["waterAnimations"] and view["faces"]>65536 and "drawArraysInstanced" in page
+        import shutil
+        for target in ("data","playerdata"):
+            where=folder/"Farm"/target
+            where.mkdir(exist_ok=True)
+            shutil.copyfile(folder/"Farm"/"level.dat",where/"sample.dat")
+            assert call("nbt_read",save="Farm",target=target,file="sample",path=["Data","LevelName"])["tag"]["value"]=="Farm"
+            call("nbt_read",save="Farm",target=target,file="../level",fail=True)
+        tags={key:dict(type=key,value=value) for key,value in (
+            ("byte",-128),("short",32767),("int",-5432),("long","9223372036854775807"),
+            ("float","1.25"),("double","-1.75"),("string","Tide"),("byte_array",[-1,0,1]),
+            ("int_array",[1,2]),("long_array",["-9223372036854775808"]))}
+        tags["list"]=dict(type="list",element="int",value=[dict(type="int",value=7)])
+        path=["Data","Test"]
+        changes=[dict(op="set",path=path,tag=dict(type="compound",value=tags)),
+                 dict(op="insert",path=path+["list",0],tag=dict(type="int",value=8)),
+                 dict(op="remove",path=path+["list",1]),dict(op="set",path=path+["byte_array",1],tag=42)]
+        call("nbt_edit",save="Farm",name="Patched",edits=json.dumps(changes))
+        tags["list"]["value"][0]["value"]=8
+        tags["byte_array"]["value"][1]=42
+        assert call("nbt_read",save="Patched",path=path)["tag"]["value"]==tags
+        call("nbt_read",save="Farm",path=path,fail=True)
+        call("nbt_edit",save="Farm",name="Bad",fail=True,edits=json.dumps([
+            dict(op="set",path=["Data","X"],tag=dict(type="byte",value=256))]))
+        assert not (folder/"Bad").exists()
+        for target,p in [("region",["Status"]),("entities",["Entities","0","CustomName"])]:
+            opts=dict(cx=-1,cz=-1,target=target)
+            old=call("nbt_read",save="Farm",path=p,**opts)["tag"]
+            call("nbt_edit",save="Farm",name="Test"+target,edits=json.dumps([
+                dict(op="set",path=p,tag=dict(type="string",value="changed"))]),**opts)
+            assert call("nbt_read",save="Test"+target,path=p,**opts)["tag"]["value"]=="changed"
+            assert call("nbt_read",save="Farm",path=p,**opts)["tag"]==old
         save = folder/"Farm"
         verify(save,256)
         assert sum(check(save).values())==196
@@ -77,7 +112,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert field["visibleBlocks"]["wheat"]==195 and field["invalidWheat"]==0,field
         water = call("render_blocks",save="Farm",name="Pond",x=3,z=1,span=8,bottom=97,top=99,interactive=False)
         assert water["waterSides"]==36 and water["waterTops"]==9,water
-        box=dict(save="Farm",x=-22,y=77,z=-3,x2=-2,y2=78,z2=12)
+        box=dict(save="Farm",x=-22,y=farm["farmlandY"],z=-3,x2=-2,y2=farm["cropY"],z2=12)
         states=call("read_blocks",find="wheat",**box)
         assert len(states["positions"])==128 and "minecraft:wheat[age=7]" in states["counts"]
         assert call("import_blocks",**box)["changed"]>195

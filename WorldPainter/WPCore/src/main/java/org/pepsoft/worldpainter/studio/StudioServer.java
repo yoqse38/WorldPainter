@@ -60,8 +60,28 @@ public final class StudioServer {
         register("recipes","List generation recipes stored in this session.",Map.of());
         register("restore_checkpoint","Reload a checkpoint created in this session. Replaces working terrain.",Map.of("name",label),"name");
         var coord=integer(-8192,8192);
+        var nbt=new LinkedHashMap<String,Object>();
+        nbt.put("save",label);
+        nbt.put("target",choice(new String[]{"level","region","entities","poi","playerdata","data"}));
+        nbt.put("file",Map.of("type","string","maxLength",96));
+        nbt.put("dimension",choice(new String[]{"overworld","nether","end"}));
+        nbt.put("cx",coord);
+        nbt.put("cz",coord);
+        nbt.put("path",Map.of("type","array","maxItems",128,"items",Map.of("type","string","maxLength",65535)));
+        register("nbt_read","Read Java NBT from level.dat, playerdata or data by file stem, or region/entities/poi at chunk cx,cz. Path segments are keys or decimal indices.",nbt,"save");
+        var change=new LinkedHashMap<>(nbt);
+        change.remove("path");
+        change.put("name",label);
+        change.put("edits",Map.of("type","string","maxLength",4194304));
+        register("nbt_edit","Copy trusted save to name with edits JSON array of {op:set|insert|remove,path:[key,index],tag:{type,value}}. Lists need element type and typed children. Numeric arrays take raw numbers. Quote longs.",change,"save","name","edits");
+        register("grade_path","Grade along XYZ control points with level core, smooth margins and object clearance. Y is elevation. Checkpoint first.",
+                Map.of("points",Map.of("type","array","minItems",1,"maxItems",64,"items",Map.of("type","object","required",List.of("x","y","z"),"additionalProperties",false,
+                        "properties",Map.of("x",coord,"z",coord,"y",integer(-54,300)))),"radius",integer(1,128),"blend",integer(1,128),
+                        "terrain",choice(new String[]{"grass","gravel","sand","rock","dirt"}),"biome",integer(0,50)),"points","radius");
         register("generate_farm","Add a level irrigated wheat field as a native layer at horizontal X,Z on dry terrain.",
                 Map.of("x",coord,"z",coord,"width",integer(7,48),"length",integer(5,48)),"x","z");
+        register("world_view","Return a whole-world PNG and write a WebGL viewer of uncompressed 1:1 exposed block faces, animated water, biome colours and sky/emissive lighting. Exact size centred at X/Z. Defaults to 1000 and full vertical range.",
+                Map.of("save",label,"name",label,"size",integer(16,1024),"x",coord,"z",coord,"bottom",integer(-64,319),"top",integer(-64,319),"background",Map.of("type","boolean")),"save","name");
         register("block_atlas","Pack actual Java chunks into an offline navigable WebGL viewer, all 384 levels. size is rounded to whole chunks. Optional background job.",
                 Map.of("name",label,"save",label,"x",coord,"z",coord,"size",integer(32,1024),"background",Map.of("type","boolean")),"save","name");
         register("render_blocks","Read real blocks from a trusted exported Java 1.19 save beside the output. X/Z centre, optional inclusive bottom/top. Returns PNG and local WebGL viewer.",
@@ -82,6 +102,9 @@ public final class StudioServer {
                 Map.of("x",coord,"y",coord,"span",integer(16,2048)));
         var xyz = new LinkedHashMap<String,Object>();
         for (String key : List.of("x","y","z")) xyz.put(key,integer(-4096,4096));
+        register("voxel_selection","Save a new absolute 3D mask. Sweep radius along XYZ points, optionally combine with source and other masks. GROW and SHRINK change source by one face-adjacent layer. Use selection on voxel_apply or preview.",
+                Map.of("name",label,"source",label,"other",label,"radius",integer(0,24),"mode",choice(new String[]{"ADD","REMOVE","INTERSECT","GROW","SHRINK"}),
+                        "points",Map.of("type","array","maxItems",512,"items",Map.of("type","object","properties",xyz,"required",List.of("x","y","z"),"additionalProperties",false))),"name");
         register("voxel_sample","Read one block in the separate 3D workspace. Y is up.",xyz,"x","y","z");
         var box = new LinkedHashMap<>(xyz);
         for (String key : List.of("x2","y2","z2")) box.put(key,integer(-4096,4096));
@@ -117,9 +140,10 @@ public final class StudioServer {
         args.put("density",integer(0,100));
         args.put("seed",integer(-4096,4096));
         args.put("skipAir",Map.of("type","boolean"));
+        args.put("selection",label);
         args.put("symmetry",choice(new String[]{"NONE","X","Z"}));
         String help = " Separate voxel workspace, Y up. XYZ through optional x2,y2,z2 inclusive. BOX sets block (default stone). "
-                + "Optional mask matches destination state. PASTE uses name at XYZ. CLONE/MOVE/STACK/EXTRUDE use dx,dy,dz per copy. "
+                + "Optional mask matches destination state. selection clips destinations to a saved voxel_selection. TWIST uses dx degrees, SHEAR and BEND use dx,dz offsets, TAPER uses density as top width percentage. PASTE uses name at XYZ. CLONE/MOVE/STACK/EXTRUDE use dx,dy,dz per copy. "
                 + "ROTATE clockwise about box minimum, MIRROR flips X. skipAir defaults true. TERRAIN samples surface, second is top. "
                 + "Use blueprint_save to persist. save_copy only saves terrain.";
         register("voxel_preview","Preview a 3D operation."+help,args,"action","x","y","z");
@@ -258,6 +282,8 @@ public final class StudioServer {
                 return result;
             }
             case "audit_world" -> { return Planning.audit(dimension,a); }
+            case "nbt_read","nbt_edit" -> { return TagEditor.run(root,a,name.equals("nbt_edit")); }
+            case "grade_path" -> { undo=redo=null; return Planning.grade(dimension,a); }
             case "generate_farm" -> {
                 undo=redo=null;
                 return Planning.farm(dimension,root,a);
@@ -316,6 +342,7 @@ public final class StudioServer {
                         "assets",atlas.used,"warnings",atlas.skipped,"recipe",label,"previousCheckpoint",backup,"cachedTiles",atlas.reused.get());
             }
             case "read_blocks","import_blocks" -> { return SavedBlocks.query(root,a,name.equals("import_blocks")?voxels:null); }
+            case "world_view" -> { return WorldView.write(root,a,p->progress=p); }
             case "block_atlas" -> { return new BlockAtlas(root).write(root,a,p->progress=p); }
             case "render_blocks" -> { return BlockScene.render(root,a); }
             case "render_map" -> {

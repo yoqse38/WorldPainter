@@ -1,6 +1,6 @@
 # WorldPainter
 
-[Explore exported Minecraft chunks in a textured 3D block atlas](studio/BLOCKS.md).
+[Explore an entire world in 1:1 3D, sculpt terrain and edit typed NBT with MCP](studio/BLOCKS.md).
 
 [Generate a 1,000 × 1,000 world, preview it in 3D and export to Minecraft Java](studio/ATLAS.md).
 

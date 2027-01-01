@@ -52,9 +52,10 @@ void main(){
 }`);
 shader(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;
-in vec4 attr;uniform highp sampler2DArray atlas;out vec4 color;
+in vec4 attr;uniform highp sampler2DArray atlas;uniform float tick;out vec4 color;
+float animate(float layer){@ANIM@}
 void main(){
- vec4 c=texture(atlas,vec3(attr.xy/16.,attr.z));
+ vec4 c=texture(atlas,vec3(attr.xy/16.,animate(attr.z)));
  if(c.a<.32)discard;
  color=vec4(c.rgb*attr.w,c.a);
 }`);
@@ -72,6 +73,7 @@ for(let [name,n,offset] of [['p',3,0],['uv',4,12]]){
 const loc=name=>gl.getUniformLocation(program,name);
 let yaw,pitch,zoom,dx,dy,drag,area=80,mid=0,rise=0,count=0,opaque=0;
 function draw(){
+ gl.uniform1f(loc('tick'),Math.floor(performance.now()/100));
  gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  if(!count)return;
  const ratio=canvas.width/canvas.height,s=zoom*Math.min(1.25*ratio/area,1.61/(area*.76+rise*.82));
@@ -175,7 +177,7 @@ canvas.onwheel=e=>{zoom=Math.max(.3,Math.min(24,zoom*Math.exp(-e.deltaY*.001)));
 $('#cut').oninput=()=>{$('output').textContent=$('#cut').value};
 $('#surface').onclick=()=>{$('#cut').value=319;$('#cut').oninput();load()};
 $('#reset').onclick=reset;$('#span').onchange=$('#depth').onchange=$('#cut').onchange=load;
-window.onresize=resize;reset();resize();
+window.onresize=resize;reset();resize();if(@WET@)setInterval(()=>{if(!document.hidden)draw()},100);
 const params=new URLSearchParams(location.search);
 for(const id of ["span","depth","cut"]){
  const el=$("#"+id),v=params.get(id);

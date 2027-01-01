@@ -56,7 +56,7 @@ Shapes include BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, DOME, TUBE an
 
 CLONE and MOVE take dx, dy, dz offsets. STACK and EXTRUDE repeat by that vector for copies steps. ROTATE turns a box clockwise around Y and reanchors it to its minimum corner. MIRROR reverses X. The symmetry option reflects additional writes across X or Z at the start. Facing and simple axis properties transform, but complex states such as rails and stair corners may need manual adjustment.
 
-The workspace allows 262144 solid blocks within ±4096 on each axis. A selection can cover 131072 cells. Blocks use optional local cube textures with colour fallbacks. Some offline Axiom features remain incomplete, including entity and NBT editing, full block model rendering, physics, arbitrary script brushes, persistent freeform 3D selections and advanced deformation tools. There is no in-game integration.
+The workspace allows 262144 solid blocks within ±4096 on each axis. A selection can cover 131072 cells. Blocks use optional local cube textures with colour fallbacks. Some offline Axiom features remain incomplete, including live entity simulation, complete model rendering, physics and arbitrary script brushes. The MCP supports typed NBT edits, persistent selection masks and four deformation modes as described in [the block guide](BLOCKS.md). There is no in-game integration.
 
 ## Desktop
 

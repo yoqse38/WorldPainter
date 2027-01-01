@@ -1,7 +1,6 @@
 package org.pepsoft.worldpainter.studio;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.pepsoft.minecraft.Material;
 import org.pepsoft.worldpainter.DefaultPlugin;
 import org.pepsoft.worldpainter.exporting.JavaMinecraftWorld;
 
@@ -14,7 +13,7 @@ import static java.lang.Math.*;
 
 /** A clipped mesh taken directly from the saved Anvil blocks, shared by PNG and WebGL. */
 final class BlockScene {
-    record Quad(int x,int y,int z,BlockModels.Face face,boolean submerged) {}
+    record Quad(int x,int y,int z,BlockModels.Face face,boolean submerged,int light) {}
     record Result(Path png,Path html,byte[] bytes,Map<String,Object> summary) {}
     final List<Quad> quads=new ArrayList<>();
     final BlockModels models;
@@ -34,52 +33,16 @@ final class BlockScene {
             low=a.path("bottom").asInt(max(-64,surface-16));
             high=a.path("top").asInt(min(319,surface+48));
             if(high<low || high-low>191) throw new IllegalArgumentException("Use a vertical slice 1–192 blocks high");
-            int plane=span*span;
-            Material[] grid=new Material[plane*(high-low+1)];
-            for(int i=0;i<span;i++) for(int k=0;k<span;k++) {
-                int xx=x+i-span/2,zz=z+k-span/2;
-                var chunk=db.getChunk(xx>>4,zz>>4);
-                if(chunk==null) continue;
-                for(int j=low;j<=high;j++) {
-                    var m=chunk.getMaterial(xx&15,j,zz&15);
-                    if(m.air) continue;
-                    if(m.simpleName.equals("wheat") && (j==-64 || !chunk.getMaterial(xx&15,j-1,zz&15).simpleName.equals("farmland"))) {
-                        invalid++;
-                        continue;
-                    }
-                    grid[i+k*span+(j-low)*plane]=m;
-                }
-            }
-            int[] offsets={1,-1,plane,-plane,span,-span};
-            for(int p=0;p<grid.length;p++) {
-                var m=grid[p];
-                if(m==null) continue;
-                int i=p%span,k=p/span%span,j=p/plane+low,occluded=0;
-                boolean submerged=false;
-                for(int f=0;f<6;f++) {
-                    if((f==0 && i==span-1)||(f==1 && i==0)||(f==2 && j==high)||(f==3 && j==low)
-                            || (f==4 && k==span-1)||(f==5 && k==0)) continue;
-                    var other=grid[p+offsets[f]];
-                    if(other==null) continue;
-                    boolean same=other.name.equals(m.name);
-                    if(other.opaque && other.solid && !other.leafBlock && !other.simpleName.endsWith("_stairs") &&
-                            !other.simpleName.endsWith("_slab") || same && (m.leafBlock || m.simpleName.equals("water") || m.simpleName.equals("glass"))) {
-                        occluded|=1<<f;
-                    }
-                    if(f==2 && same && m.simpleName.equals("water")) submerged=true;
-                }
-                if(occluded==63) continue;
-                counts.merge(m.simpleName,1,Integer::sum);
-                for(var face:models.get(m)) {
-                    if(face.cull()>=0 && (occluded&(1<<face.cull()))!=0) continue;
-                    if(face.water()) {
-                        if(face.cull()==2) tops++;
-                        else if(face.cull()!=3) sides++;
-                    }
-                    quads.add(new Quad(i-span/2,j,k-span/2,face,submerged));
-                    if(quads.size()>300000) throw new IOException("Too much geometry. Reduce span or vertical range");
-                }
-            }
+            BlockMesh.tile(db,models,x-span/2,z-span/2,span,low,high,x-span/2,z-span/2,span,this,
+                    (xx,y,zz,face,submerged,sky,light)->{
+                        if(face.water()) {
+                            if(face.cull()==2) tops++;
+                            else if(face.cull()!=3) sides++;
+                        }
+                        int brightness=(int)(face.light()*(.19+.81*max(sky,light)/15.));
+                        quads.add(new Quad(xx-x,y,zz-z,face,submerged,brightness));
+                        if(quads.size()>300000) throw new IOException("Too much geometry. Reduce span or vertical range");
+                    });
         }
         if(quads.isEmpty()) throw new IOException("No visible blocks in slice");
         quads.sort(Comparator.comparing(q->q.face.water()));
@@ -107,13 +70,6 @@ final class BlockScene {
 
     private byte[] render(int w) throws IOException {
         int h=w*3/4;
-        int[] rgb=new int[w*h];
-        float[] depth=new float[rgb.length];
-        Arrays.fill(depth,Float.NEGATIVE_INFINITY);
-        for(int j=0;j<h;j++) {
-            int v=round(36f*j/h);
-            Arrays.fill(rgb,w*j,w*(j+1),0xb9d2e3+v*0x010000+v/2*256+v/4);
-        }
         double cs=cos(yaw),sn=sin(yaw),cp=cos(pitch),sp=sin(pitch);
         double minY=Double.MAX_VALUE,maxY=-minY;
         for(var q:quads) {
@@ -121,20 +77,48 @@ final class BlockScene {
             minY=min(minY,screen);maxY=max(maxY,screen+1);
         }
         double zoom=min(.93*w/(span*(abs(cs)+abs(sn))),h*.91/(maxY-minY));
-        double[] sx=new double[4],sy=new double[4],sz=new double[4];
-        for(var q:quads) {
+        var image=new Raster(models,w,yaw,pitch,zoom,(minY+maxY)*.5);
+        for(var q:quads) image.draw(q);
+        return image.png();
+    }
+
+    /** Stream quads into two depth buffers so a whole save never needs to fit in a Java mesh. */
+    static final class Raster {
+        final BlockModels models;
+        final double[] sx=new double[4],sy=new double[4],sz=new double[4];
+        final int w,h;
+        final double cs,sn,cp,sp,zoom,centre;
+        final int[] rgb,water;
+        final float[] depth,waterDepth;
+
+        Raster(BlockModels models,int w,double yaw,double pitch,double zoom,double centre) {
+            this.w=w;this.models=models;this.zoom=zoom;this.centre=centre;
+            cs=cos(yaw);sn=sin(yaw);cp=cos(pitch);sp=sin(pitch);
+            h=w*3/4;
+            rgb=new int[w*h];
+            depth=new float[rgb.length];
+            Arrays.fill(depth,Float.NEGATIVE_INFINITY);
+            for(int j=0;j<h;j++) {
+                int v=round(36f*j/h);
+                Arrays.fill(rgb,w*j,w*(j+1),0xb9d2e3+v*0x010000+v/2*256+v/4);
+            }
+            water=new int[rgb.length];
+            waterDepth=depth.clone();
+        }
+
+        void draw(Quad q) {
             var f=q.face;
             var uv=f.uv();
             for(int n=0;n<4;n++) {
                 double px=q.x+f.xyz()[3*n],py=y(q,n),pz=q.z+f.xyz()[3*n+2];
                 double along=px*sn+pz*cs;
                 sx[n]=w*.5+zoom*(px*cs-pz*sn);
-                sy[n]=h*.5-zoom*(py*cp-along*sp-(minY+maxY)*.5);
+                sy[n]=h*.5-zoom*(py*cp-along*sp-centre);
                 sz[n]=py*sp+along*cp;
             }
             int[] pixels=models.pixels.get(f.texture());
             double ax=sx[1]-sx[0],ay=sy[1]-sy[0],bx=sx[3]-sx[0],by=sy[3]-sy[0],det=ax*by-bx*ay;
-            if(abs(det)<1e-7) continue;
+            if(abs(det)<1e-7) return;
             int l=max(0,(int)min(min(sx[0],sx[1]),min(sx[2],sx[3])));
             int r=min(w-1,(int)max(max(sx[0],sx[1]),max(sx[2],sx[3])));
             int t=max(0,(int)min(min(sy[0],sy[1]),min(sy[2],sy[3])));
@@ -149,21 +133,31 @@ final class BlockScene {
                 int ty=(int)floor(uv[1]+u*(uv[3]-uv[1])+v*(uv[7]-uv[1]));
                 int color=pixels[(ty&15)*16+(tx&15)],alpha=color>>>24;
                 if(alpha<80) continue;
-                int light=f.light();
+                int light=q.light();
                 int tint=(((color>>16&255)*light/255)<<16)|(((color>>8&255)*light/255)<<8)|(color&255)*light/255;
                 if(f.water()) {
-                    int bg=rgb[p];
-                    tint=((((tint&0xff00ff)*alpha+(bg&0xff00ff)*(256-alpha))>>>8)&0xff00ff)
-                            |((((tint&0xff00)*alpha+(bg&0xff00)*(256-alpha))>>>8)&0xff00);
+                    if(zValue>=waterDepth[p]) {
+                        waterDepth[p]=zValue;
+                        water[p]=(alpha<<24)|tint;
+                    }
+                } else {
+                    rgb[p]=tint;
+                    depth[p]=zValue;
                 }
-                rgb[p]=tint;
-                depth[p]=zValue;
             }
         }
-        var img=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
-        img.setRGB(0,0,w,h,rgb,0,w);
-        var output=new ByteArrayOutputStream();
-        ImageIO.write(img,"png",output);
-        return output.toByteArray();
+
+        byte[] png() throws IOException {
+            for(int p=0;p<rgb.length;p++) if(water[p]!=0 && waterDepth[p]>=depth[p]) {
+                int bg=rgb[p],tint=water[p],alpha=tint>>>24;
+                rgb[p]=((((tint&0xff00ff)*alpha+(bg&0xff00ff)*(256-alpha))>>>8)&0xff00ff)
+                        |((((tint&0xff00)*alpha+(bg&0xff00)*(256-alpha))>>>8)&0xff00);
+            }
+            var img=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
+            img.setRGB(0,0,w,h,rgb,0,w);
+            var output=new ByteArrayOutputStream();
+            ImageIO.write(img,"png",output);
+            return output.toByteArray();
+        }
     }
 }

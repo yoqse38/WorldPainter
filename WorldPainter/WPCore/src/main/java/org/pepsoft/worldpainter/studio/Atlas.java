@@ -51,7 +51,7 @@ final class Atlas {
         roads=a.path("roads").asBoolean(true);
         buildings=a.path("settlements").asBoolean(true);
         cache=a.path("diskCache").asBoolean(true)?root.resolve("terrain-cache").resolve(
-                "v1-"+style+"-"+size+"-"+seed+"-"+sea+"-"+peaks+"-"+erosion+"-"+rivers+"-"+roads):null;
+                "v2-"+style+"-"+size+"-"+seed+"-"+sea+"-"+peaks+"-"+erosion+"-"+rivers+"-"+roads):null;
         if(a.path("assets").asBoolean(false)) {
             if(forest) {
                 trees=pack("Moss grove","Mossy Trees/",12);
@@ -194,7 +194,7 @@ final class Atlas {
         double centre=smooth((hypot(x,z)-14)/45);
         h=(sea+14)*(1-centre)+h*centre;
         if(roads && abs(u)<.29) {
-            double mix=smooth((abs(z-road(x))-3)/5);
+            double mix=smooth((abs(z-road(x))-3)/24);
             double grade=sea+14+4*sin(u*13);
             h+=(grade-h)*(1-mix)*smooth((.29-abs(u))/.035);
         }
@@ -266,7 +266,7 @@ final class Atlas {
             t.setTerrain(i,j,ground);
             if(biomes) t.setLayerValue(Biome.INSTANCE,i,j,h<sea?0:snow?12:desert?2:h>sea+46?3:moisture>.28?4:1);
             if(caves && h>sea+10) t.setLayerValue(Caves.INSTANCE,i,j,4);
-            if(forest && ground==Terrain.GRASS && moisture>-.08 && hypot(x,z)>16 && abs(z-road(x))>7) {
+            if(forest && ground==Terrain.GRASS && moisture>-.08 && hypot(x,z)>16 && (!roads || abs(z-road(x))>10)) {
                 if(redwoods!=null && z<0 && hash(x,z)<-.996) t.setLayerValue(redwoods,i,j,15);
                 else if(trees!=null && hash(x,z)>.993) t.setLayerValue(trees,i,j,15);
                 else if(moisture>.22) t.setLayerValue(z<0?PineForest.INSTANCE:DeciduousForest.INSTANCE,i,j,3);
@@ -285,9 +285,9 @@ final class Atlas {
                 var layer=sign<0?houses:ruins;
                 if(layer==null || old!=null && old.isTilePresent(cx>>7,z>>7)) continue;
                 float grade=max(sea+4,d.getHeightAt(cx,cz));
-                for(int a=-20;a<=20;a++) for(int b=-20;b<=20;b++) {
+                for(int a=-32;a<=32;a++) for(int b=-32;b<=32;b++) {
                     int x=cx+a,y=z+b;
-                    double k=smooth((max(abs(a),abs(b))-14)/6.0);
+                    double k=smooth((max(abs(a),abs(b))-14)/18.0);
                     d.setHeightAt(x,y,(float)(grade*(1-k)+k*d.getHeightAt(x,y)));
                     if(k==0) d.setTerrainAt(x,y,Terrain.GRASS);
                     if(trees!=null) d.setLayerValueAt(trees,x,y,0);

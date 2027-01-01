@@ -11,7 +11,7 @@ import static java.lang.Math.*;
 public final class Voxels {
     public enum Action { FARM, HOUSE, BRIDGE, BOX, SHELL, WALLS, ELLIPSOID, CYLINDER, CONE, LINE, FLOOD, ERASE,
         DOME, TUBE, ROCK, WELD, MELT, SHATTER, BLEND, FLUID, SURFACE, HOLLOW,
-        CLONE, MOVE, STACK, ROTATE, MIRROR, EXTRUDE, SMOOTH, NOISE, GRADIENT, TERRAIN, PASTE }
+        CLONE, MOVE, STACK, ROTATE, MIRROR, EXTRUDE, SMOOTH, NOISE, GRADIENT, TERRAIN, PASTE, TWIST, SHEAR, BEND, TAPER }
     public record P(int x, int y, int z) {
         P add(int i, int j, int k) { return new P(x+i, y+j, z+k); }
     }
@@ -68,6 +68,7 @@ public final class Voxels {
     }
 
     public Object run(String tool, JsonNode a) throws IOException {
+        if (tool.equals("voxel_selection")) return Selection.save(library.folder(),a);
         if (tool.equals("blueprint_list")) return library.list();
         if (tool.equals("voxel_undo") || tool.equals("voxel_redo")) {
             boolean back = tool.equals("voxel_undo");
@@ -136,6 +137,24 @@ public final class Voxels {
                 double r=pow((2*i+1.0-width)/width,2)+pow((2*k+1.0-depth)/depth,2);
                 boolean edge=i==0 || k==0 || i==width-1 || k==depth-1;
                 switch(action) {
+                    case TWIST, SHEAR, BEND, TAPER -> {
+                        // Inverse sampling avoids holes on expanded edges. The box is also the clipping volume.
+                        double t=j/(double)max(1,height-1),cx=(width-1)*.5,cz=(depth-1)*.5;
+                        double fx=i-cx,fz=k-cz;
+                        if(action==Action.TWIST) {
+                            double angle=toRadians(dx)*t;
+                            fx=(i-cx)*cos(angle)+(k-cz)*sin(angle);
+                            fz=(k-cz)*cos(angle)-(i-cx)*sin(angle);
+                        } else if(action==Action.TAPER) {
+                            double scale=1-t*(1-max(1,a.path("density").asInt(50))*.01);
+                            fx/=scale; fz/=scale;
+                        } else {
+                            double shift=action==Action.BEND?t*t:t;
+                            fx-=shift*dx; fz-=shift*dz;
+                        }
+                        int sx=(int)round(cx+fx),sz=(int)round(cz+fz);
+                        out.put(p,sx<0 || sx>=width || sz<0 || sz>=depth?AIR:get(new P(X+sx,Y+j,Z+sz)));
+                    }
                     case FARM -> {
                         if(width<5 || depth<5 || height<2) throw new IllegalArgumentException("Farm needs at least 5 by 2 by 5");
                         int channels=(width+6)/9;
@@ -249,7 +268,7 @@ public final class Voxels {
                 }
             }
         }
-        if(mask!=null && (action==Action.MOVE || action==Action.ROTATE || action==Action.MIRROR)) {
+        if((mask!=null || a.has("selection")) && (action==Action.MOVE || action==Action.ROTATE || action==Action.MIRROR)) {
             throw new IllegalArgumentException("Destination masks cannot be used with destructive transforms");
         }
         String symmetry=a.path("symmetry").asText("NONE");
@@ -273,6 +292,10 @@ public final class Voxels {
                             && shape.getOrDefault(p,AIR).equals(AIR)) out.put(p,AIR);
                 }
             }
+        }
+        if(a.has("selection")) {
+            var selected=Selection.read(library.folder(),a.get("selection").asText());
+            out.keySet().retainAll(selected);
         }
         out.entrySet().removeIf(e->get(e.getKey()).equals(e.getValue()) || mask!=null && !get(e.getKey()).equals(mask));
         return validateAndCommit(out,tool.equals("voxel_apply"));

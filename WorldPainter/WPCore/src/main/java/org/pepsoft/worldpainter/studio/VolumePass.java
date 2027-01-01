@@ -92,7 +92,7 @@ final class VolumePass {
                                 removed++;
                             }
                         }
-                        if(!density || y<=max(water+3,d.getMinHeight()+5) || y>ground-3 || y<ground-72
+                        if(!density || y<=max(water+3,d.getMinHeight()+5) || y>ground-8 || y<ground-72
                                 || ground<water+22 || !(m.terrain || m.resource) || m.tileEntity) continue;
                         if(overlay!=null && overlay.blocks.containsKey(new Voxels.P(x,y,z))) continue;
                         // Two intertwined, warped implicit surfaces. Their intersection cuts

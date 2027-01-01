@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@NAME@ | WorldPainter</title>
+<style>
+body{margin:0;font:14px system-ui;color:#17313a;overflow:hidden;background:linear-gradient(#adcbdc,#eef1ea 78%,#ece5d8)}
+canvas{width:100vw;height:100vh;touch-action:none;cursor:grab}
+header,footer{position:fixed;left:2vw;right:2vw;display:flex;align-items:center;justify-content:space-between;pointer-events:none;gap:10px;flex-wrap:wrap}
+header{top:3vh}footer{bottom:3vh}h1{font:36px Georgia;margin:5px 0}small{font-weight:bold;letter-spacing:2px}
+button,label,footer span{border:0;font:inherit;color:inherit;padding:10px 16px;background:#f9fbf9ee;border-radius:24px;pointer-events:auto}
+button{cursor:pointer}input{vertical-align:middle;accent-color:#17635e}
+</style></head><body>
+<canvas></canvas>
+<header><div><small>WORLDPAINTER &nbsp; / &nbsp; JAVA</small><h1>@NAME@</h1><span id="state">Preparing 1:1 mesh...</span></div>
+<button id="reset">Fit world</button></header>
+<footer><span>Drag to orbit &nbsp; / &nbsp; Shift + drag to pan &nbsp; / &nbsp; Scroll to zoom</span>
+<label>Daylight <input id="day" type="range" min="0" max="100" value="100"></label>
+<label><input id="motion" type="checkbox" checked> Animate water</label></footer>
+<script>
+const chunks=[@DATA@];
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2',{antialias:false});
+window.onerror=message=>$('state').textContent=message;
+if(!gl)throw Error("WebGL 2 required");
+const program=gl.createProgram();
+function shader(type,code){
+ const s=gl.createShader(type);gl.shaderSource(s,code);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+ gl.attachShader(program,s);
+}
+shader(gl.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec2 xz;
+layout(location=1) in vec2 yf;
+layout(location=2) in vec3 light;
+uniform vec4 view;
+uniform vec2 shift,origin;
+uniform float day;
+uniform highp sampler2D faces;
+out vec4 attr;
+out vec3 lighting;
+void main(){
+ int f=int(yf.y),i=gl_VertexID*2+(f%128)*8;
+ vec4 pos=texelFetch(faces,ivec2(i,f/128),0),uv=texelFetch(faces,ivec2(i+1,f/128),0);
+ if(light.z>.5 && pos.y>0.)pos.y=1.;
+ vec2 p=xz+origin+pos.xz;
+ float a=view.x,b=view.y,x=p.x*cos(a)-p.y*sin(a),z=p.x*sin(a)+p.y*cos(a),y=yf.x-144.+pos.y;
+ gl_Position=vec4(vec2(x*view.z,(y*cos(b)-z*sin(b))*view.w)+shift,-(z*cos(b)+y*sin(b))/1200.,1.);
+ attr=uv;
+ lighting=vec3(.12,.14,.18)+max(light.x/15.*day*vec3(.88,.86,.82),light.y/15.*vec3(1.,.78,.52));
+}`);
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;
+in vec4 attr;
+in vec3 lighting;
+uniform highp sampler2DArray atlas;
+uniform float tick;
+out vec4 color;
+float animate(float layer){@ANIM@}
+void main(){
+ vec4 c=texture(atlas,vec3(attr.xy/16.,animate(attr.z)));
+ if(c.a<.31)discard;
+ color=vec4(c.rgb*attr.w*lighting,c.a);
+}`);
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const loc=n=>gl.getUniformLocation(program,n),size=@SIZE@;
+function bytes(s){
+ const text=atob(s),out=new Uint8Array(text.length);
+ for(let i=0;i<text.length;i++)out[i]=text.charCodeAt(i);
+ return out;
+}
+const tex=bytes('@PIXELS@'),models=@FACES@;
+const table=new Float32Array(Math.ceil(models.length/128)*4096);
+models.forEach((f,j)=>{
+ for(let v=0;v<4;v++)table.set([...f.xyz.slice(v*3,v*3+3),0,...f.uv.slice(v*2,v*2+2),f.texture,f.light/255],j*32+v*8);
+});
+function bind(index,target,name){
+ gl.activeTexture(gl.TEXTURE0+index);gl.bindTexture(target,gl.createTexture());
+ gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ gl.uniform1i(loc(name),index);
+}
+if(tex.length/1024>gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))throw Error('Texture array exceeds GPU limit');
+bind(0,gl.TEXTURE_2D_ARRAY,'atlas');
+gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RGBA8,16,16,tex.length/1024,0,gl.RGBA,gl.UNSIGNED_BYTE,tex);
+bind(1,gl.TEXTURE_2D,'faces');
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1024,table.length/4096,0,gl.RGBA,gl.FLOAT,table);
+const tiles=[];
+for(const [x,z,dry,data] of chunks){
+ const raw=bytes(data),buffer=gl.createBuffer();
+ gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,raw,gl.STATIC_DRAW);
+ const tile={x:x-size/2,z:z-size/2,dry,wet:raw.length/10-dry};
+ for(const pass of ['dry','wet']){
+  if(!tile[pass])continue;
+  const vao=gl.createVertexArray();tile[pass+'VAO']=vao;gl.bindVertexArray(vao);
+  for(const [l,n,t,o] of [[0,2,gl.UNSIGNED_BYTE,0],[1,2,gl.UNSIGNED_SHORT,2],[2,3,gl.UNSIGNED_BYTE,6]]){
+   gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,t,false,10,o+(pass==='wet'?dry*10:0));gl.vertexAttribDivisor(l,1);
+  }
+ }
+ tiles.push(tile);
+}
+gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+let yaw,pitch,zoom,dx,dy,drag,last=0,dirty=true,frame=0;
+function reset(){yaw=.36;pitch=.72;zoom=1;dx=dy=0;dirty=true}
+function fit(){canvas.width=innerWidth*devicePixelRatio;canvas.height=innerHeight*devicePixelRatio;dirty=true}
+function draw(now){
+ requestAnimationFrame(draw);
+ if(!dirty && (!$('motion').checked || now-last<120))return;
+ dirty=false;last=now;
+ if($('motion').checked)frame=Math.floor(now/100);
+ const ratio=canvas.width/canvas.height,s=zoom*Math.min(1.42*ratio/size,1.65/(size*.89+190));
+ gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.uniform4f(loc('view'),yaw,pitch,s/ratio,s);gl.uniform2f(loc('shift'),dx,dy);
+ gl.uniform1f(loc('day'),+$('day').value/100);gl.uniform1f(loc('tick'),frame);
+ const visible=tiles.filter(t=>{
+  const x=t.x+32,z=t.z+32;
+  return Math.abs((x*Math.cos(yaw)-z*Math.sin(yaw))*s/ratio+dx)<1+48*s/ratio &&
+   Math.abs(-(x*Math.sin(yaw)+z*Math.cos(yaw))*Math.sin(pitch)*s+dy)<1+290*s;
+ });
+ for(const pass of ['dry','wet']){
+  if(pass==='dry')gl.disable(gl.BLEND);else gl.enable(gl.BLEND);
+  for(const t of visible)if(t[pass]){
+   gl.uniform2f(loc('origin'),t.x,t.z);gl.bindVertexArray(t[pass+'VAO']);
+   gl.drawArraysInstanced(gl.TRIANGLE_FAN,0,4,t[pass]);
+  }
+ }
+ const error=gl.getError();
+ if(error)throw Error('WebGL '+error);
+ $('state').textContent=size+' x '+size+' blocks  /  '+(@COUNT@).toLocaleString()+' faces';
+}
+canvas.onpointerdown=e=>{drag=e;canvas.setPointerCapture(e.pointerId)};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onpointermove=e=>{
+ if(!drag)return;
+ const x=e.clientX-drag.clientX,y=e.clientY-drag.clientY;
+ if(e.shiftKey){dx+=2*x/innerWidth;dy-=2*y/innerHeight}
+ else{yaw+=x*.006;pitch=Math.max(-1.56,Math.min(1.56,pitch+y*.006))}
+ drag=e;dirty=true;
+};
+canvas.onwheel=e=>{
+ const old=zoom;zoom=Math.max(.3,Math.min(250,zoom*Math.exp(-e.deltaY*.001)));
+ const x=2*e.clientX/innerWidth-1,y=1-2*e.clientY/innerHeight;
+ dx=x+(dx-x)*zoom/old;dy=y+(dy-y)*zoom/old;dirty=true;
+};
+$('day').oninput=()=>dirty=true;$('reset').onclick=reset;window.onresize=fit;
+reset();fit();requestAnimationFrame(draw);
+</script></body></html>

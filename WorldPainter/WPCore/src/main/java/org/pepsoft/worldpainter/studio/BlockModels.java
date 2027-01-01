@@ -19,7 +19,16 @@ final class BlockModels {
     static final int[][] dirs={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     private final Path assets;
     private final Map<String,JsonNode> files=new HashMap<>();
-    private final Map<Material,List<Face>> models=new HashMap<>();
+    private record Climate(int grass,int foliage,int water) {}
+    private static final Climate PLAIN=new Climate(0x91bd59,0x77ab2f,0x3f76e4);
+    private static final Climate WOODS=new Climate(0x79c05a,0x59ae30,0x3f76e4);
+    private static final Climate DRY=new Climate(0xbfb755,0xaea42a,0x3f76e4);
+    private static final Climate COLD=new Climate(0x80b497,0x60a17b,0x3d57d6);
+    private static final Climate MARSH=new Climate(0x6a7039,0x6a7039,0x617b64);
+    private static final Climate TROPICAL=new Climate(0x59c93c,0x30bb0b,0x43d5ee);
+    private final Map<Climate,Map<Material,List<Face>>> models=new HashMap<>();
+    final Map<Integer,Integer> frames=new TreeMap<>();
+    private Climate climate=PLAIN;
     private final Map<String,Integer> ids=new LinkedHashMap<>();
     final List<int[]> pixels=new ArrayList<>();
     final Set<String> unknown=new TreeSet<>();
@@ -46,25 +55,48 @@ final class BlockModels {
     private int texture(String ref,int tint,boolean water) {
         String name=id(ref);
         return ids.computeIfAbsent(name+"#"+tint,key->{
-            int[] rgb=new int[256];
+            int base=pixels.size();
             var path=assets.resolve("textures/block/"+name+".png");
             try {
                 BufferedImage image=Files.isRegularFile(path)?ImageIO.read(path.toFile()):null;
                 if(image==null) unknown.add(name);
-                for(int i=0;i<256;i++) {
-                    int x=i%16,y=i/16;
-                    int v=image==null?0xff967d68:image.getRGB(x*image.getWidth()/16,y*min(image.getHeight(),image.getWidth())/16);
-                    int alpha=water?165:v>>>24;
-                    rgb[i]=(alpha<<24)|((((v>>16)&255)*((tint>>16)&255)/255)<<16)
-                            |((((v>>8)&255)*((tint>>8)&255)/255)<<8)|(v&255)*(tint&255)/255;
+                int count=water && image!=null?max(1,image.getHeight()/image.getWidth()):1;
+                if(count>1) frames.put(base,count);
+                for(int frame=0;frame<count;frame++) {
+                    int[] rgb=new int[256];
+                    pixels.add(rgb);
+                    for(int i=0;i<256;i++) {
+                        int x=i%16,y=i/16;
+                        int v=image==null?0xff967d68:image.getRGB(x*image.getWidth()/16,frame*image.getWidth()+y*min(image.getHeight(),image.getWidth())/16);
+                        int alpha=water?165:v>>>24;
+                        rgb[i]=(alpha<<24)|((((v>>16)&255)*((tint>>16)&255)/255)<<16)
+                                |((((v>>8)&255)*((tint>>8)&255)/255)<<8)|(v&255)*(tint&255)/255;
+                    }
                 }
             } catch(IOException e) { throw new UncheckedIOException(e); }
-            pixels.add(rgb);
-            return pixels.size()-1;
+            return base;
         });
     }
 
-    List<Face> get(Material m) { return models.computeIfAbsent(m,this::resolve); }
+    List<Face> get(Material m) { return get(m,""); }
+
+    List<Face> get(Material m,String biome) {
+        climate=switch(biome==null?"":biome) {
+            case "minecraft:forest","minecraft:birch_forest","minecraft:dark_forest","minecraft:flower_forest" -> WOODS;
+            case "minecraft:desert","minecraft:badlands","minecraft:savanna" -> DRY;
+            case "minecraft:snowy_plains","minecraft:taiga","minecraft:windswept_hills","minecraft:frozen_river","minecraft:cold_ocean" -> COLD;
+            case "minecraft:swamp","minecraft:mangrove_swamp" -> MARSH;
+            case "minecraft:jungle","minecraft:warm_ocean" -> TROPICAL;
+            default -> PLAIN;
+        };
+        return models.computeIfAbsent(climate,k->new IdentityHashMap<>()).computeIfAbsent(m,this::resolve);
+    }
+
+    String animation() {
+        StringBuilder code=new StringBuilder();
+        frames.forEach((start,count)->code.append("if(abs(layer-").append(start).append(".)<.1) return layer+mod(tick,").append(count).append(".);"));
+        return code+"return layer;";
+    }
 
     private static boolean match(JsonNode condition,Map<String,String> props) {
         if(condition.has("OR")) {
@@ -85,7 +117,7 @@ final class BlockModels {
             boolean water=m.simpleName.equals("water");
             for(int f=0;f<6;f++) {
                 String ref=m.simpleName+((f==2 || f==3)?"_still":"_flow");
-                int tex=texture(ref,water?0x49b8ff:0xffffff,water);
+                int tex=texture(ref,water?climate.water:0xffffff,water);
                 result.add(new Face(corners(f,0,0,0,1,.89f,1),uv(0,0,16,16,0),tex,f,light(f),water));
             }
             return result;
@@ -139,7 +171,7 @@ final class BlockModels {
                 if(face==null) continue;
                 String ref=face.path("texture").asText();
                 for(int l=0;l<12 && ref.startsWith("#");l++) ref=textures.getOrDefault(ref.substring(1),"missing");
-                int tint=face.has("tintindex")?(m.leafBlock?0x66a346:0x91bd56):0xffffff;
+                int tint=face.has("tintindex")?(m.simpleName.equals("spruce_leaves")?0x619961:m.simpleName.equals("birch_leaves")?0x80a755:m.leafBlock?climate.foliage:climate.grass):0xffffff;
                 float[] pos=corners(f,x,y,z,X,Y,Z);
                 var rot=elem.path("rotation");
                 if(rot.has("angle")) {

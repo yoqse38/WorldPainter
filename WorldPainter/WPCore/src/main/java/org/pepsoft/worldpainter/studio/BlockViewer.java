@@ -21,7 +21,7 @@ final class BlockViewer {
                     out.writeShort(Math.round(f.uv()[i*2]*128));
                     out.writeShort(Math.round(f.uv()[i*2+1]*128));
                     out.writeShort(f.texture());
-                    out.writeByte(f.light());
+                    out.writeByte(q.light());
                 }
             }
         }
@@ -30,7 +30,7 @@ final class BlockViewer {
             for(int[] tex:scene.models.pixels) for(int c:tex) out.writeInt(c<<8 | c>>>24);
         }
         var encoder=Base64.getEncoder();
-        String page=HTML.replace("@DATA@",encoder.encodeToString(buf.toByteArray())).replace("@PIXELS@",encoder.encodeToString(atlas.toByteArray()))
+        String page=HTML.replace("@WET@",String.valueOf(!scene.models.frames.isEmpty())).replace("@ANIM@",scene.models.animation()).replace("@DATA@",encoder.encodeToString(buf.toByteArray())).replace("@PIXELS@",encoder.encodeToString(atlas.toByteArray()))
                 .replace("@COUNT@",""+opaque).replace("@SPAN@",""+scene.span).replace("@X@",""+scene.x).replace("@Z@",""+scene.z)
                 .replace("@BASE@",""+scene.low).replace("@MIN@",""+min).replace("@MAX@",""+max)
                 .replace("@YAW@",""+scene.yaw).replace("@PITCH@",""+scene.pitch);
@@ -82,10 +82,11 @@ void main(){
 }`);
 shader(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;
-in vec4 tc;in float level;uniform highp sampler2DArray palette;uniform float cutoff;out vec4 color;
+in vec4 tc;in float level;uniform highp sampler2DArray palette;uniform float cutoff,tick;out vec4 color;
+float animate(float layer){@ANIM@}
 void main(){
  if(level>cutoff)discard;
- vec4 c=texture(palette,vec3(tc.xy/16.,tc.z));
+ vec4 c=texture(palette,vec3(tc.xy/16.,animate(tc.z)));
  if(c.a<.31)discard;
  color=vec4(c.rgb*tc.w,c.a);
 }`);
@@ -103,6 +104,7 @@ gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.blendFunc(gl.SRC_ALPHA,gl.ON
 const uniform=n=>gl.getUniformLocation(program,n),slice=document.querySelector('#slice');
 let yaw,pitch,zoom,dx,dy,drag;
 function draw(){
+ gl.uniform1f(uniform('tick'),Math.floor(performance.now()/100));
  gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const ratio=canvas.width/canvas.height,s=zoom*Math.min(1.33*ratio/@SPAN@,1.85/(@SPAN@*.82+(@MAX@-(@MIN@))*0.85));
  gl.uniform4f(uniform('view'),yaw,pitch,s/ratio,s);gl.uniform2f(uniform('shift'),dx,dy);
@@ -120,7 +122,7 @@ canvas.onpointermove=e=>{
 };
 canvas.onlostpointercapture=()=>drag=null;
 canvas.onwheel=e=>{zoom=Math.max(.25,Math.min(20,zoom*Math.exp(-e.deltaY*.001)));draw()};
-document.querySelector('#reset').onclick=reset;slice.oninput=draw;window.onresize=resize;reset();resize();
+document.querySelector('#reset').onclick=reset;slice.oninput=draw;window.onresize=resize;reset();resize();if(@WET@)setInterval(()=>{if(!document.hidden)draw()},100);
 </script></html>
 """;
 }

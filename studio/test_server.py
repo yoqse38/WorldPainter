@@ -115,3 +115,25 @@ with tempfile.TemporaryDirectory() as folder:
     assert r[0]["changed"] and r[1]["changed"]
     assert 0 < r[3]["resultSize"] < 810 and r[4]["resultSize"] == 0 and r[5]["resultSize"] == 810
     print("Passed house, arched bridge and boolean geometry tests.")
+    line = [dict(x=1,y=2,z=1),dict(x=4,y=2,z=1)]
+    r = list(session("--new",file,[
+        ("voxel_selection",dict(name="Stroke",points=line)),
+        ("voxel_selection",dict(name="Thick",source="Stroke",mode="GROW")),
+        ("voxel_selection",dict(name="Thin",source="Thick",mode="SHRINK")),
+        ("voxel_selection",dict(name="Ring",source="Thick",mode="REMOVE",other="Thin")),
+        ("voxel_selection",dict(name="Overlap",source="Thick",mode="INTERSECT",other="Stroke"))]))
+    assert [v["cells"] for v in r] == [4,22,4,18,4], r
+    r = list(session("--new",file,[
+        ("voxel_apply",dict(solid,selection="Thin")),
+        ("voxel_undo",{}),
+        ("voxel_batch",dict(steps=[dict(solid,selection="Ring")])),
+        ("voxel_preview",dict(solid,selection="../bad"))]))
+    assert r[0]["changed"]==4 and r[1]["total"]==0 and r[2]["changed"]==18 and "Invalid" in r[3],r
+    requests=[("voxel_apply",dict(solid,x=1,x2=2,z=2,z2=3))]
+    for action in ("TWIST","BEND","SHEAR","TAPER"):
+        warp=dict(solid,action=action,dx=90 if action=="TWIST" else 4)
+        requests.extend([("voxel_preview",warp),("voxel_apply",warp),("voxel_undo",{})])
+    r=list(session("--new",file,requests))
+    for i in range(1,len(r),3):
+        assert r[i]==r[i+1] and r[i]["changed"] and r[i+2]["total"]==40,r
+    print("Passed persistent masks, growth, shrink, combinations, deformations and undo.")

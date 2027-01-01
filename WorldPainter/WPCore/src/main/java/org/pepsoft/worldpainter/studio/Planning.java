@@ -16,6 +16,49 @@ import static java.lang.Math.*;
 final class Planning {
     private Planning() {}
 
+    static Object grade(Dimension d,JsonNode a) {
+        var points=a.get("points");
+        int radius=a.get("radius").asInt(),blend=a.path("blend").asInt(12),r=radius+blend;
+        Terrain ground=switch(a.path("terrain").asText()) {
+            case "gravel" -> Terrain.GRAVEL;
+            case "rock" -> Terrain.ROCK;
+            case "sand" -> Terrain.SAND;
+            case "dirt" -> Terrain.DIRT;
+            default -> Terrain.GRASS;
+        };
+        record Sample(double distance,double height) {}
+        Map<Point,Sample> cells=new HashMap<>();
+        for(int i=0;i<points.size();i++) {
+            var p=points.get(max(0,i-1));
+            var q=points.get(i);
+            int x=p.get("x").asInt(),z=p.get("z").asInt(),y=p.get("y").asInt();
+            int dx=q.get("x").asInt()-x,dz=q.get("z").asInt()-z,dy=q.get("y").asInt()-y;
+            if(hypot(dx,dz)>1024) throw new IllegalArgumentException("Split long segments");
+            for(int u=min(0,dx)-r;u<=max(0,dx)+r;u++) for(int v=min(0,dz)-r;v<=max(0,dz)+r;v++) {
+                double t=max(0,min(1,(double)(u*dx+v*dz)/max(1,dx*dx+dz*dz)));
+                double dist=hypot(u-dx*t,v-dz*t);
+                if(dist>=r) continue;
+                var key=new Point(x+u,z+v);
+                if(!d.isTilePresent(key.x>>7,key.y>>7) || cells.size()>500000) throw new IllegalArgumentException("Outside terrain or too large");
+                var old=cells.get(key);
+                if(old==null || old.distance>dist) cells.put(key,new Sample(dist,y+t*dy));
+            }
+        }
+        cells.forEach((p,v)->{
+            double k=Atlas.smooth((v.distance-radius)/blend);
+            d.setHeightAt(p.x,p.y,(float)(k*d.getHeightAt(p.x,p.y)+(1-k)*v.height));
+            if(v.distance<=radius+5) {
+                clear(d,p.x,p.y);
+                d.setLayerValueAt(Caves.INSTANCE,p.x,p.y,0);
+            }
+            if(v.distance<=radius) {
+                d.setTerrainAt(p.x,p.y,ground);
+                if(a.has("biome")) d.setLayerValueAt(Biome.INSTANCE,p.x,p.y,a.get("biome").asInt());
+            }
+        });
+        return Map.of("columns",cells.size());
+    }
+
     /** Synthesize ordinary WorldPainter custom objects in a scratch library. */
     static Object city(Dimension d,Path root,JsonNode a) throws Exception {
         int cx=a.get("x").intValue(),cy=a.get("y").intValue(),n=a.path("blocks").asInt(4);
@@ -69,7 +112,7 @@ final class Planning {
     static Object farm(Dimension d,Path root,JsonNode a) throws Exception {
         int x=a.get("x").asInt(),z=a.get("z").asInt(),w=a.path("width").asInt(19),depth=a.path("length").asInt(15);
         int x0=x-w/2,z0=z-depth/2;
-        for(int i=-3;i<w+3;i++) for(int k=-3;k<depth+3;k++) {
+        for(int i=-10;i<w+10;i++) for(int k=-10;k<depth+10;k++) {
             if(!d.isTilePresent((x0+i)>>7,(z0+k)>>7)) throw new IllegalArgumentException("Farm crosses a missing tile");
         }
         int ground=d.getIntHeightAt(x,z);
@@ -91,12 +134,12 @@ final class Planning {
         obj.setAttribute(WPObject.ATTRIBUTE_COLLISION_MODE,WPObject.COLLISION_MODE_NONE);
         obj.setAttribute(WPObject.ATTRIBUTE_OFFSET,new Point3i(-w/2,-depth/2,0));
         var layer=Atlas.layer("Wheat "+x+" "+z,List.of(obj));
-        for(int i=-3;i<w+3;i++) for(int k=-3;k<depth+3;k++) {
+        for(int i=-10;i<w+10;i++) for(int k=-10;k<depth+10;k++) {
             int u=x0+i,v=z0+k;
-            double mix=Atlas.smooth(max(max(-i,i-w+1),max(-k,k-depth+1))/3.);
-            d.setTerrainAt(u,v,Terrain.GRASS);
+            double mix=Atlas.smooth(max(max(-i,i-w+1),max(-k,k-depth+1))/10.);
+            if(mix==0) d.setTerrainAt(u,v,Terrain.GRASS);
             d.setHeightAt(u,v,(float)((1-mix)*ground+mix*d.getHeightAt(u,v)));
-            clear(d,u,v);
+            if(mix<.5) clear(d,u,v);
         }
         Atlas.addLayer(d,layer);
         d.setLayerValueAt(layer,x,z,15);

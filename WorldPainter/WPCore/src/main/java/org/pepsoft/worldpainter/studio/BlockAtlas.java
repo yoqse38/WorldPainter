@@ -108,6 +108,7 @@ final class BlockAtlas {
                 var png=new ByteArrayOutputStream();
                 ImageIO.write(overview,"png",png);
                 out.write(template.substring(template.indexOf("@CHUNKS@")+8)
+                        .replace("@ANIM@",assets.animation()).replace("@WET@",String.valueOf(!assets.frames.isEmpty()))
                         .replace("@PALETTE@",encoder.encodeToString(new ObjectMapper().writeValueAsBytes(palette)))
                         .replace("@TEXTURES@",encoder.encodeToString(tex.toByteArray()))
                         .replace("@MAP@",encoder.encodeToString(png.toByteArray()))
